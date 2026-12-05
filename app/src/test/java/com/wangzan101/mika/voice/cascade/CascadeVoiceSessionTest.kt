@@ -62,12 +62,16 @@ class CascadeVoiceSessionTest {
         listen: (FeedRecorder) -> SpeechSession,
         bargeIn: Boolean = true,
         secondsPerPiece: Int = 1,
+        synthMs: Long = 0,
     ): Pair<CascadeVoiceSession, MutableList<VolcRealtimeEvent>> {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val session = CascadeVoiceSession(
             brain = brain,
             listen = listen,
-            speak = { CascadeVoiceSession.PcmAudioOut(ByteArray(16_000 * 2 * secondsPerPiece), 16_000) },
+            speak = {
+                if (synthMs > 0) kotlinx.coroutines.delay(synthMs)
+                CascadeVoiceSession.PcmAudioOut(ByteArray(16_000 * 2 * secondsPerPiece), 16_000)
+            },
             silenceMs = 500,
             bargeIn = bargeIn,
             dispatcher = dispatcher,
@@ -192,6 +196,21 @@ class CascadeVoiceSessionTest {
         advanceUntilIdle()
         assertEquals(listOf("Hello, this is Mika."), brain.remembered)
         assertEquals("Hello, this is Mika.", events.filterIsInstance<VolcRealtimeEvent.AssistantTranscript>().single().delta)
+        session.close()
+    }
+
+    @Test
+    fun `callee talking before the greeting is audible does not cancel it`() = runTest {
+        val brain = ScriptBrain { _, ctx -> ctx.say("Reply.") }
+        val (session, events) = session(brain, FakeListen("喂"), synthMs = 3_000)
+        assertTrue(session.sendGreeting("Hello, this is Mika."))
+        runCurrent()
+        session.talk(400)
+        advanceUntilIdle()
+        assertFalse(events.any { it is VolcRealtimeEvent.AssistantInterrupted })
+        val said = events.filterIsInstance<VolcRealtimeEvent.AssistantTranscript>().map { it.delta }
+        // 开场白照常说完,回复排在后面
+        assertEquals(listOf("Hello, this is Mika.", "Reply."), said)
         session.close()
     }
 

@@ -310,8 +310,12 @@ internal class CallPlaybackQueue(capacityBytes: Int = MAX_PENDING_BYTES) {
     }
 }
 
-internal fun callAudioHasStarted(greeting: String, downBytes: Long, upBytes: Long): Boolean =
-    downBytes > 0 && (greeting.isBlank() || upBytes > 0)
+/**
+ * 双向音频算建好了:收到了对方的声音,并且开场白已经送出去声音,或者已经听出对方说的话。
+ * 对方一接起来就说话时开场白会晚出声,等一轮「听、想、说」常超过门狗的 7 秒;听得出对方的话就说明电话是通的。
+ */
+internal fun callAudioHasStarted(greeting: String, downBytes: Long, upBytes: Long, heardOther: Boolean = false): Boolean =
+    downBytes > 0 && (greeting.isBlank() || upBytes > 0 || heardOther)
 
 /** Closing a cancelled worker's pipe is expected; its IOException must not replace the cancellation. */
 internal suspend inline fun <T> callPipeIo(action: () -> T): T {
