@@ -110,6 +110,16 @@ class AgentLoopTest {
         assertTrue(events.filterIsInstance<RunEvent.State>().any { it.name == "intent_gate" && it.detail == "Discuss" })
     }
 
+    // 判成讨论时提议的调用没有执行:重问时说清这一点,回答里不能说「我来记」「已经发了」这种没发生的事(真机上「午饭花了 32 块」只回了「我来把这笔记到…」)
+    @Test fun discussionReAskSaysTheProposedActionWasNotCarriedOut() = runTest {
+        val main = FakeModel(tools(call("phone_list_apps")), finish("要我记下来吗？"))
+        val judge = FakeModel(finish("DISCUSS"))
+        AgentLoop(main, toolDispatcher(FakeScreen()), "BASE", intentJudge = judge).run("午饭花了 32 块")
+        val notice = com.wangzan101.mika.core.prompt.Feedback["conversation_intent"]
+        assertTrue("not carried out" in notice)
+        assertTrue(main.requests.last().flatMap { it.parts }.filterIsInstance<Part.Text>().any { notice in it.text })
+    }
+
     @Test fun typedIntentDecisionUsesExistingDiscussionGateAndIsRecorded() = runTest {
         val main = FakeModel(tools(call("phone_list_apps")), finish("可以，先讨论具体流程。"))
         val judge = FakeModel()

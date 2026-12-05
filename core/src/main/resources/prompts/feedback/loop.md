@@ -37,6 +37,9 @@ the user approved this action: {{action}}
 ## followup_answered
 the user answered your question 「{{prompt}}」
 
+## conversation_intent
+The user is discussing or reviewing this time. Answer this question directly, without reading or operating apps, websites or other outside content. The action you just proposed was not carried out: do not say it is done or that you are doing it now. If the user may want it done, say what you would do and that they only need to ask.
+
 ## answer_or_failure
 If the result the task asks for needs a feature, menu, setting, page, item or value that is not there, call end_not_done listing what you checked. Only a yes/no question about whether something exists is answered by its absence: if the app's own search gave a definitive none, reply that it does not exist, quoting the text it showed.
 
