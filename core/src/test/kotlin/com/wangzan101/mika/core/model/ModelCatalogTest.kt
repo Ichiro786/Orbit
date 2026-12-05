@@ -316,6 +316,33 @@ class ModelCatalogTest {
         assertEquals(ListFailure.Auth, failure(catalog.gemini(base, "bad")))
     }
 
+    /** 归不进别的原因的状态码:细节里除了状态码,还带上服务端 JSON 里的原话。 */
+    @Test fun unclassifiedStatusCarriesServerMessageInDetail() = runTest {
+        server.enqueue(MockResponse().setResponseCode(400).setBody(
+            """{"type":"error","error":{"type":"invalid_request_error","message":"model listing is not enabled for this key"}}""",
+        ))
+        val r = catalog.anthropic(server.url("/anthropic/v1").toString(), "ak") as ModelListResult.Failed
+        assertEquals(ListFailure.BadResponse, r.reason)
+        assertEquals("/anthropic/v1/models?limit=1000", server.takeRequest().path)
+        assertEquals("HTTP 400: model listing is not enabled for this key", r.detail)
+    }
+
+    /** 不是 JSON 的内容(纯文字、反向代理的 HTML 页)和没写原话的 JSON 不进细节,只留状态码。 */
+    @Test fun unclassifiedStatusWithoutJsonMessageKeepsBareStatus() = runTest {
+        val bodies = listOf(
+            "Bad Request",
+            "<html><head><title>400 Bad Request</title></head><body><center><h1>400 Bad Request</h1></center></body></html>",
+            """{"error":{"message":"  "}}""",
+            "",
+        )
+        for (body in bodies) {
+            server.enqueue(MockResponse().setResponseCode(400).setBody(body))
+            val r = catalog.anthropic(base, "ak") as ModelListResult.Failed
+            assertEquals(body, ListFailure.BadResponse, r.reason)
+            assertEquals(body, "HTTP 400", r.detail)
+        }
+    }
+
     @Test fun nonJsonBodyIsBadResponse() = runTest {
         server.enqueue(MockResponse().setBody("<html>hello</html>"))
         assertEquals(ListFailure.BadResponse, failure(catalog.openAiCompat(base, "sk")))
