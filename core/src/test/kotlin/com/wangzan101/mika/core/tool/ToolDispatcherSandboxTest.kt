@@ -343,6 +343,21 @@ class ToolDispatcherSandboxTest {
         assertTrue(capped["matches"]!!.jsonArray.size <= 2)
     }
 
+    @Test fun searchFilesGlobDoubleStarMatchesZeroDirectories() = runTest {
+        File(ws, "d/e").mkdirs()
+        File(ws, "d/e/x.csv").writeText("hit")
+        File(ws, "top.csv").writeText("hit")
+        File(ws, "top.txt").writeText("hit")
+        val tools = SandboxTools(sb, { "conv1" }, false)
+        val def = com.wangzan101.mika.core.cap.sandbox.SearchFiles.def
+        suspend fun search(glob: String) =
+            tools.run { w, _ -> searchFiles(Args(def, buildJsonObject { put("pattern", "hit"); put("glob", glob) }), w) }
+                .content["matches"]!!.jsonArray.map { it.jsonObject.s("file") }.sorted()
+        assertEquals(listOf("/workspace/d/e/x.csv", "/workspace/top.csv"), search("*.csv"))
+        assertEquals(listOf("/workspace/d/e/x.csv", "/workspace/top.csv"), search("**/*.csv"))
+        assertEquals(listOf("/workspace/d/e/x.csv"), search("d/**/*.csv"))
+    }
+
     @Test fun sandboxErrorsBecomeToolErrors() = runTest {
         sb.next = { throw com.wangzan101.mika.core.workspace.SandboxError("sandbox_network_isolation_unavailable", "seccomp missing") }
         val r = dispatcher().execute(call("run_command", buildJsonObject { put("command", "ls") })).content
