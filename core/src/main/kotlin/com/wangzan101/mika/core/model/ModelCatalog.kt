@@ -172,7 +172,7 @@ class ModelCatalog(private val http: OkHttpClient) {
     }
 
     suspend fun anthropic(baseUrl: String, apiKey: String, headers: Map<String, String> = emptyMap()): ModelListResult = run {
-        val base = endpoint(baseUrl, "/v1/models") ?: return@run badUrl()
+        val base = endpoint(baseUrl.trim().trimEnd('/').removeSuffix("/v1"), "/v1/models") ?: return@run badUrl()
         val all = mutableListOf<ListedModel>()
         var after: String? = null
         repeat(MAX_PAGES) {
