@@ -63,6 +63,22 @@ class ModelCatalogTest {
         assertEquals("/v1/models?limit=1000&after_id=claude-a", server.takeRequest().path)
     }
 
+    /** 中转网关不认 `limit` 回 400:去掉参数再要一次就能列出来。 */
+    @Test fun anthropicRetriesWithoutLimitOn400() = runTest {
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"unknown parameter limit"}}"""))
+        server.enqueue(ok("""{"data":[{"type":"model","id":"claude-a"}],"has_more":false}"""))
+        assertEquals(listOf(ListedModel("claude-a")), models(catalog.anthropic("$base/anthropic", "ak")))
+        assertEquals("/anthropic/v1/models?limit=1000", server.takeRequest().path)
+        assertEquals("/anthropic/v1/models", server.takeRequest().path)
+    }
+
+    /** 去掉参数还是 400:当不支持列模型,让用户手填,不再整个失败。 */
+    @Test fun anthropicTreatsRepeated400AsNotSupported() = runTest {
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"bad request"}""")) }
+        assertEquals(ListFailure.NotSupported, failure(catalog.anthropic(base, "ak")))
+        assertEquals(2, server.requestCount)
+    }
+
     /** Anthropic 列表的 `capabilities.effort` / `thinking.types`:档位逐项照填,不接受自适应思考的没有档位。 */
     @Test fun anthropicReadsEffortLevelsAndThinkingTypes() = runTest {
         fun sup(b: Boolean) = """{"supported":$b}"""
@@ -327,9 +343,9 @@ class ModelCatalogTest {
         server.enqueue(MockResponse().setResponseCode(400).setBody(
             """{"type":"error","error":{"type":"invalid_request_error","message":"model listing is not enabled for this key"}}""",
         ))
-        val r = catalog.anthropic(server.url("/anthropic/v1").toString(), "ak") as ModelListResult.Failed
+        val r = catalog.openAiCompat(server.url("/v1").toString(), "sk") as ModelListResult.Failed
         assertEquals(ListFailure.BadResponse, r.reason)
-        assertEquals("/anthropic/v1/models?limit=1000", server.takeRequest().path)
+        assertEquals("/v1/models", server.takeRequest().path)
         assertEquals("HTTP 400: model listing is not enabled for this key", r.detail)
     }
 
@@ -343,7 +359,7 @@ class ModelCatalogTest {
         )
         for (body in bodies) {
             server.enqueue(MockResponse().setResponseCode(400).setBody(body))
-            val r = catalog.anthropic(base, "ak") as ModelListResult.Failed
+            val r = catalog.openAiCompat(base, "sk") as ModelListResult.Failed
             assertEquals(body, ListFailure.BadResponse, r.reason)
             assertEquals(body, "HTTP 400", r.detail)
         }
