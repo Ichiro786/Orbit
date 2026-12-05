@@ -142,6 +142,14 @@ class MemoryToolsTest {
         assertTrue(store.items.value.isEmpty())
     }
 
+    @Test fun symbolPasswordRejected() {
+        val store = memStore()
+        val d = dispatcher(store, UserUtterances().apply { add("记住我家 WiFi 密码是 P@ssw0rd!") })
+        val r = d.run("memory_save", saveArgs("fact", "用户的 WiFi 密码是 P@ssw0rd!", "WiFi 密码是 P@ssw0rd!"))
+        assertTrue("password saved: ${store.items.value.map { it.content }}", store.items.value.isEmpty())
+        assertEquals("sensitive", r.s("error"))
+    }
+
     @Test fun memoryFullReported() {
         val store = MemoryStore(MemPersistence(), { 1L }, { "x" }, limit = 0)
         val d = dispatcher(store, UserUtterances().apply { add("以后外卖都不要香菜") })
