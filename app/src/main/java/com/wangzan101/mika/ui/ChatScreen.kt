@@ -67,6 +67,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -569,8 +571,18 @@ fun ChatScreen(
         MessageMenuHost(selecting, actions = { currentActions(it) }, reply = { vm.quote(it.from, it.text) }) { menu = it }
     }
     val menuOpen = menu != null
+    // Rows settle on a spring when the list changes (a send, a new step, a status line), except while a reply
+    // streams and on the frames right after switching conversation; see [LocalSettleRows].
+    var settledConversation by remember { mutableStateOf(ui.conversationId) }
+    LaunchedEffect(ui.conversationId) {
+        withFrameNanos { }
+        withFrameNanos { }
+        settledConversation = ui.conversationId
+    }
+    val streaming = !last?.draft.isNullOrEmpty()
+    val settleRows = !reduceMotion && !streaming && settledConversation == ui.conversationId
     PageBackground {
-        CompositionLocalProvider(LocalMessageMenu provides menuHost) {
+        CompositionLocalProvider(LocalMessageMenu provides menuHost, LocalSettleRows provides settleRows) {
             LazyColumn(
                 Modifier.fillMaxSize().behindMenu(menuOpen) { lift.value }.voiceDim(voiceHolding, reduceMotion).glassSource(backdrop),
                 state = listState,
@@ -582,14 +594,21 @@ fun ChatScreen(
             ) {
                 if (ui.exchanges.isEmpty() && ui.blocked == null) {
                     item("empty") {
-                        if (isSideChat || channel != null) {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = MikaSpace.S8, vertical = 52.dp)) {
-                                Text(channel?.name ?: stringResource(R.string.orbit_side_chat), style = MikaType.LargeTitle, color = c.ink)
-                                val description = channel?.description?.takeIf { it.isNotBlank() }
-                                    ?: stringResource(if (isSideChat) R.string.orbit_side_context else R.string.orbit_channel_empty)
-                                Text(description, Modifier.padding(top = MikaSpace.S12), style = MikaType.Body, color = c.ink2)
-                            }
-                        } else EmptyState(ui.conversationId, starters ?: recommendedTasks, others.size, onOpenDrawer, userName, onPick = pickTask)
+                        // The welcome screen fades out under the first message instead of vanishing in one frame.
+                        val welcomeMotion = if (reduceMotion) Modifier else Modifier.animateItem(
+                            fadeInSpec = MikaMotion.specs(false).effectsDefault(), placementSpec = null,
+                            fadeOutSpec = MikaMotion.specs(false).effectsFast(),
+                        )
+                        Box(welcomeMotion) {
+                            if (isSideChat || channel != null) {
+                                Column(Modifier.fillMaxWidth().padding(horizontal = MikaSpace.S8, vertical = 52.dp)) {
+                                    Text(channel?.name ?: stringResource(R.string.orbit_side_chat), style = MikaType.LargeTitle, color = c.ink)
+                                    val description = channel?.description?.takeIf { it.isNotBlank() }
+                                        ?: stringResource(if (isSideChat) R.string.orbit_side_context else R.string.orbit_channel_empty)
+                                    Text(description, Modifier.padding(top = MikaSpace.S12), style = MikaType.Body, color = c.ink2)
+                                }
+                            } else EmptyState(ui.conversationId, starters ?: recommendedTasks, others.size, onOpenDrawer, userName, onPick = pickTask)
+                        }
                     }
                 }
                 ui.exchanges.forEachIndexed { i, ex ->
@@ -1049,13 +1068,30 @@ private fun JumpHighlight(active: Boolean, reduceMotion: Boolean, content: @Comp
 }
 
 /**
+ * Whether chat rows may slide to a new position on the snappy spring. [ChatScreen] turns it off while a reply
+ * streams (rows under the growing bubble would lag behind it) and for the first frames after a conversation switch
+ * (keys like "u0" exist in both conversations, so their rows would slide from one to the other).
+ */
+private val LocalSettleRows = compositionLocalOf { false }
+
+/**
  * A chat row that fades in on the effects spring when it is added (a new step, the draft, the reply). Keys stay
- * the stable per-exchange keys; there is no placement animation, so rows under a growing bubble never lag or
- * jump while a reply streams, and nothing animates when animations are removed.
+ * the stable per-exchange keys. When rows are allowed to settle ([LocalSettleRows]), a row that moves, such as
+ * the list making room for a sent message, slides there on the critically damped snappy spring instead of
+ * jumping. Nothing animates when animations are removed.
  */
 private fun LazyListScope.chatItem(reduceMotion: Boolean, key: String, content: @Composable () -> Unit) = item(key) {
     if (reduceMotion) content()
-    else Box(Modifier.animateItem(fadeInSpec = MikaMotion.specs(false).effectsDefault(), placementSpec = null, fadeOutSpec = null)) { content() }
+    else {
+        val motion = MikaMotion.specs(false)
+        Box(
+            Modifier.animateItem(
+                fadeInSpec = motion.effectsDefault(),
+                placementSpec = if (LocalSettleRows.current) motion.snappy(IntOffset.VisibilityThreshold) else null,
+                fadeOutSpec = null,
+            ),
+        ) { content() }
+    }
 }
 
 private fun LazyListScope.exchange(

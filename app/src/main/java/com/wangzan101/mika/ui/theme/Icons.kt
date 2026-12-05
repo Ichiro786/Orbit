@@ -12,6 +12,10 @@ import androidx.compose.ui.graphics.vector.addPathNodes
  * 都是 object 里的常量,只建一次;个别要在小尺寸下看清的(勾、发送、箭头、关闭)线宽加粗一点。
  */
 object MikaIcons {
+    // Shared by the outline icons and their selected (filled) looks, so the two always line up.
+    private const val MESSAGE_PATH = "M21 12 a8 8 0 0 1 -11.6 7.1 L4 20 l1 -4.6 A8 8 0 1 1 21 12 z"
+    private const val PENCIL_PATH = "M16.5 3.5 a2.1 2.1 0 0 1 3 3 L7 19 l-4 1 l1 -4 z"
+
     private fun stroke(name: String, vararg paths: String, width: Float = MikaSize.IconStroke): ImageVector =
         ImageVector.Builder(name, MikaSize.Icon, MikaSize.Icon, 24f, 24f).apply {
             paths.forEach {
@@ -27,6 +31,33 @@ object MikaIcons {
             paths.forEach { addPath(addPathNodes(it), fill = SolidColor(Color.Black)) }
         }.build()
 
+    /** Solid shapes plus round-capped lines, for the selected look of an outline icon whose lines can't be filled. */
+    private fun solid(name: String, fills: List<String>, lines: List<String>, width: Float): ImageVector =
+        ImageVector.Builder(name, MikaSize.Icon, MikaSize.Icon, 24f, 24f).apply {
+            fills.forEach { addPath(addPathNodes(it), fill = SolidColor(Color.Black)) }
+            lines.forEach {
+                addPath(
+                    addPathNodes(it), stroke = SolidColor(Color.Black), strokeLineWidth = width,
+                    strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+                )
+            }
+        }.build()
+
+    // Selected looks of the three primary tabs: the nav bar crossfades from the outline icon to these.
+    /** [Message], filled. */
+    val MessageFilled = MESSAGE_PATH.let { solid("message-filled", fills = listOf(it), lines = listOf(it), width = MikaSize.IconStroke) }
+    /** [ListChecks], drawn heavier: a list of lines has nothing to fill. */
+    val ListChecksFilled = stroke(
+        "list-checks-filled", "M3 17 l2 2 l4 -4", "M3 7 l2 2 l4 -4", "M13 6 h8 M13 12 h8 M13 18 h8", width = 2.5f,
+    )
+    /** [New], with a solid pencil and a heavier underline. */
+    val NewFilled = solid(
+        "new-filled",
+        fills = listOf(PENCIL_PATH),
+        lines = listOf(PENCIL_PATH, "M12 20 h8"),
+        width = 2.2f,
+    )
+
     /** Open the sidebar: two lines, the lower one short. */
     val Menu = stroke("menu", "M5 8 h14", "M5 16 h9", width = 2f)
     /** Call Orbit: a filled handset. */
@@ -39,7 +70,7 @@ object MikaIcons {
     /** Everything: stacked layers. */
     val Layers = stroke("layers", "M12 3.5 L20.5 8 L12 12.5 L3.5 8 Z", "M3.5 12 L12 16.5 L20.5 12", "M3.5 16 L12 20.5 L20.5 16")
     /** 新对话:一支笔。 */
-    val New = stroke("new", "M12 20 h8", "M16.5 3.5 a2.1 2.1 0 0 1 3 3 L7 19 l-4 1 l1 -4 z")
+    val New = stroke("new", "M12 20 h8", PENCIL_PATH)
     /** 改名:一支斜放的笔,笔头后面一道箍(和「新对话」不同,下面不带横线)。 */
     val Edit = stroke("edit", "M16.5 3.5 a2.1 2.1 0 0 1 3 3 L7 19 l-4 1 l1 -4 z", "M14.5 5.5 l4 4")
     val Back = stroke("back", "M15 5 l-7 7 l7 7")
@@ -112,7 +143,7 @@ object MikaIcons {
     val Alarm = stroke(
         "alarm", "M5 13 a7 7 0 1 0 14 0 a7 7 0 1 0 -14 0", "M12 10 v3 l2 1.5 M5 4 L2.5 6.5 M19 4 l2.5 2.5",
     )
-    val Message = stroke("message", "M21 12 a8 8 0 0 1 -11.6 7.1 L4 20 l1 -4.6 A8 8 0 1 1 21 12 z")
+    val Message = stroke("message", MESSAGE_PATH)
     /** A thought cloud with two small bubbles under it: memory. */
     val Thought = stroke(
         "thought",
