@@ -128,7 +128,7 @@ class PersonalSkillFilesTest {
         File(tmp.root, "skills/personal/lao-ma-msg/SKILL.md").delete()
         assertEquals("", files().get("lao-ma-msg")!!.markdown) // 技能目录据此报「坏了」
     }
-}
+
     @Test fun recordingOutcomesDoesNotArchiveOrJournal() {
         val f = files()
         f.put(skill("my-trip", status = SkillStatus.trial))
@@ -161,4 +161,4 @@ class PersonalSkillFilesTest {
         assertEquals(journalLines + 1, journal.readLines().size)
         assertTrue(files().get("my-trip")!!.markdown.endsWith("补充"))
     }
-
+}

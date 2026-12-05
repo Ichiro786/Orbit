@@ -57,15 +57,6 @@ class CascadeVoiceSessionTest {
         override fun remember(assistantText: String) { remembered += assistantText }
     }
 
-    private fun TestScope.session(
-        brain: CascadeBrain,
-        listen: (FeedRecorder) -> SpeechSession,
-        bargeIn: Boolean = true,
-        secondsPerPiece: Int = 1,
-        synthMs: Long = 0,
-    ): Pair<CascadeVoiceSession, MutableList<VolcRealtimeEvent>> {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val session = CascadeVoiceSession(
     /** Recognizes the utterance as [text], but only when [deliver] is called after it was released. */
     private class LateListen(private val text: String) : (FeedRecorder) -> SpeechSession {
         private val out = Channel<SpeechEvent>(Channel.UNLIMITED)
@@ -85,6 +76,15 @@ class CascadeVoiceSessionTest {
         }
     }
 
+    private fun TestScope.session(
+        brain: CascadeBrain,
+        listen: (FeedRecorder) -> SpeechSession,
+        bargeIn: Boolean = true,
+        secondsPerPiece: Int = 1,
+        synthMs: Long = 0,
+    ): Pair<CascadeVoiceSession, MutableList<VolcRealtimeEvent>> {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val session = CascadeVoiceSession(
             brain = brain,
             listen = listen,
             speak = {
