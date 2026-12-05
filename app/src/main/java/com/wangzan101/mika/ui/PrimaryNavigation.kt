@@ -18,12 +18,14 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +56,7 @@ import com.wangzan101.mika.ui.theme.MikaTheme
 import com.wangzan101.mika.ui.theme.motion
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 /**
@@ -64,12 +67,16 @@ import kotlinx.coroutines.launch
  * pill can also be dragged: it follows the finger, ticks the haptics each time it crosses a tab (lighter when
  * dragged slowly, firmer when dragged fast) and on release springs to the nearest tab, which is then selected.
  * Icons fill as the pill passes over them. Labels are spoken by TalkBack, not shown.
+ *
+ * While the pages are being swiped, [swipe] gives the pager's position in tabs (0 is Chat) and the pill follows
+ * it on the same two springs; it is null when no swipe is in progress.
  */
 @Composable
 internal fun PrimaryNavigation(
     current: Route,
     modifier: Modifier = Modifier,
     backdrop: GlassBackdrop? = null,
+    swipe: (() -> Float?)? = null,
     onSelect: (Route) -> Unit,
 ) {
     val c = MikaTheme.colors
@@ -87,15 +94,29 @@ internal fun PrimaryNavigation(
     val left = remember { Animatable(index) }
     val right = remember { Animatable(index + 1f) }
     var dragging by remember { mutableStateOf(false) }
-    LaunchedEffect(index, dragging) {
-        if (dragging) return@LaunchedEffect
+    val swipeAt by rememberUpdatedState(swipe)
+    // Only whether a swipe is on is read here, so the bar recomposes when one starts or ends, not every frame.
+    val swiping by remember { derivedStateOf { swipeAt?.invoke() != null } }
+    LaunchedEffect(Unit) {
+        var last = Float.NaN
+        snapshotFlow { swipeAt?.invoke() }.filterNotNull().collect { at ->
+            if (dragging) return@collect
+            val rightward = last.isNaN() || at >= last
+            last = at
+            launch { left.animateTo(at, if (rightward) motion.pillTrail() else motion.pillLead()) }
+            launch { right.animateTo(at + 1f, if (rightward) motion.pillLead() else motion.pillTrail()) }
+        }
+    }
+    LaunchedEffect(index, dragging, swiping) {
+        if (dragging || swiping) return@LaunchedEffect
         val goingRight = index > left.value
         launch { left.animateTo(index, if (goingRight) motion.pillTrail() else motion.pillLead()) }
         launch { right.animateTo(index + 1f, if (goingRight) motion.pillLead() else motion.pillTrail()) }
     }
 
-    val pillFill = if (c.isDark) Color.White.copy(alpha = 0.08f) else c.answer
-    val pillEdge = if (c.isDark) Color.White.copy(alpha = 0.10f) else c.hair
+    // Dark: a lighter grey capsule with a clear light outline on the near-black bar, as on Duet.
+    val pillFill = if (c.isDark) Color.White.copy(alpha = 0.11f) else c.answer
+    val pillEdge = if (c.isDark) Color.White.copy(alpha = 0.42f) else c.hair
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val select by rememberUpdatedState(onSelect)
@@ -103,10 +124,12 @@ internal fun PrimaryNavigation(
     val selectedNow by rememberUpdatedState(selected)
 
     GlassBar(
-        // Floats: inset from both sides and lifted clear of the gesture bar, with the glass shadow under it.
-        modifier.fillMaxWidth().padding(start = MikaSpace.S32, end = MikaSpace.S32, top = MikaSpace.S8, bottom = MikaSpace.S16),
+        // Floats: as wide as the composer above it, lifted clear of the gesture bar, a dark capsule with a shadow.
+        modifier.fillMaxWidth().padding(start = MikaSpace.S12, end = MikaSpace.S12, top = MikaSpace.S8, bottom = MikaSpace.S16),
         backdrop = backdrop,
         frosted = true,
+        deep = true,
+        contentPadding = 6.dp,
     ) {
         Row(
             Modifier.weight(1f).selectableGroup()
@@ -116,7 +139,13 @@ internal fun PrimaryNavigation(
                     val width = (right.value - left.value) * tabWidth
                     val radius = CornerRadius(size.height / 2f)
                     drawRoundRect(pillFill, Offset(x, 0f), Size(width, size.height), radius)
-                    drawRoundRect(pillEdge, Offset(x, 0f), Size(width, size.height), radius, style = Stroke(1.dp.toPx()))
+                    // The outline sits inside the pill, so its outer edge lines up with the fill.
+                    val stroke = (if (c.isDark) 1.5.dp else 1.dp).toPx()
+                    val inset = stroke / 2f
+                    drawRoundRect(
+                        pillEdge, Offset(x + inset, inset), Size(width - stroke, size.height - stroke),
+                        CornerRadius(size.height / 2f - inset), style = Stroke(stroke),
+                    )
                 }
                 .pointerInput(tabs.size) {
                     val tracker = VelocityTracker()
@@ -167,7 +196,7 @@ internal fun PrimaryNavigation(
                 val active = selected == tab.route
                 val label = stringResource(tab.label)
                 Column(
-                    Modifier.weight(1f).heightIn(min = 44.dp).testTag("primary-nav-${tab.route.name}").clip(MikaShapes.Pill)
+                    Modifier.weight(1f).heightIn(min = 52.dp).testTag("primary-nav-${tab.route.name}").clip(MikaShapes.Pill)
                         .selectable(selected = active, role = Role.Tab, onClick = { onSelect(tab.route) })
                         .semantics { contentDescription = label }
                         .padding(horizontal = MikaSpace.S4, vertical = MikaSpace.S8),

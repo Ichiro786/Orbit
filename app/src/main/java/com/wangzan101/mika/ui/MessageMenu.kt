@@ -110,6 +110,12 @@ internal class MessageActions(
     val saveTask: (() -> Unit)? = null,
     /** Save Orbit's reply as a checklist (item 8); null where it does not apply. */
     val saveChecklist: (() -> Unit)? = null,
+    /** A finished task's run, step by step ("See how it went"); null for plain replies. */
+    val openProcess: (() -> Unit)? = null,
+    /** A finished task's report; null for plain replies. */
+    val openReport: (() -> Unit)? = null,
+    /** What the run cost (its token count), shown beside the report entry. */
+    val reportNote: String? = null,
 )
 
 /**
@@ -271,6 +277,9 @@ internal fun MessageMenu(
     reaction: String? = null,
     onSaveTask: (() -> Unit)? = null,
     onSaveChecklist: (() -> Unit)? = null,
+    onOpenProcess: (() -> Unit)? = null,
+    onOpenReport: (() -> Unit)? = null,
+    reportNote: String? = null,
 ) {
     LongPressMenu(
         target.bounds, progress, pane = stringResource(R.string.chat_message_actions), tag = "message-menu",
@@ -285,6 +294,11 @@ internal fun MessageMenu(
             onBranchRetry?.let { add(MenuEntry(stringResource(R.string.chat_branch_retry), MikaIcons.Route, "message-menu-branch-retry", onClick = it)) }
             onEdit?.let { add(MenuEntry(stringResource(R.string.chat_edit_message), MikaIcons.Edit, "message-menu-edit", onClick = it)) }
             onWithdraw?.let { add(MenuEntry(stringResource(R.string.chat_withdraw_message), MikaIcons.Close, "message-menu-withdraw", onClick = it)) }
+            onOpenProcess?.let { add(MenuEntry(stringResource(R.string.chat_view_process), MikaIcons.Clock, "message-menu-process", onClick = it)) }
+            onOpenReport?.let {
+                val title = stringResource(R.string.report_title)
+                add(MenuEntry(reportNote?.let { note -> "$title · $note" } ?: title, MikaIcons.Chart, "message-menu-report", onClick = it))
+            }
         },
         onDismiss = onDismiss,
         alignEnd = target.from == QuoteMessage.From.You,

@@ -769,14 +769,18 @@ private fun MikaRoot(
                     var navHeight by remember(navDensity) { mutableIntStateOf(with(navDensity) { 74.dp.roundToPx() }) }
                     val navInset = with(navDensity) { navHeight.toDp() }
                     val navBackdrop = rememberGlassBackdrop()
+                    // A tab picked on the bar or reached by swiping the pages.
+                    val selectTab: (Route) -> Unit = { picked ->
+                        if (picked == Route.Chat) nav.reset() else if (nav.current != picked) nav.show(picked)
+                    }
+                    // While the pages are swiped, the pager's position in tabs, which the bar's pill follows.
+                    var tabSwipe by remember { mutableStateOf<(() -> Float)?>(null) }
                     Box(Modifier.fillMaxSize().background(MikaTheme.colors.bg).glassSource(updateBackdrop).navigationBarsPadding().then(primarySemantics)) {
                         Box(Modifier.fillMaxSize().glassSource(navBackdrop)) {
                             val stillTabs = MikaTheme.reduceMotion
-                            AnimatedContent(
-                                targetState = route,
-                                transitionSpec = { tabTransition(stillTabs) },
-                                label = "tabs",
-                            ) { tab ->
+                            // One page per tab. They sit side by side and slide, and a horizontal swipe moves between them (see
+                            // [TabPager]); the content of each page is the same as before.
+                            val tabPage: @Composable (Route) -> Unit = { tab ->
                             tabStates.SaveableStateProvider(tab.name) {
                             if (tab == Route.Tasks) TasksScreen(
                                 runtime = app.personal,
@@ -865,6 +869,16 @@ private fun MikaRoot(
                             ) }
                             }
                             }
+                            TabPager(route, stillTabs, onSelect = selectTab, onSwipe = { tabSwipe = it }) { page ->
+                                if (page == Route.Chat) {
+                                    // Chat and the personal agent share the first page and still crossfade between them.
+                                    AnimatedContent(
+                                        targetState = if (route == Route.Personal) Route.Personal else Route.Chat,
+                                        transitionSpec = { tabTransition(stillTabs) },
+                                        label = "chat-or-personal",
+                                    ) { tabPage(it) }
+                                } else tabPage(page)
+                            }
                         }
                         // A soft scrim under the floating bars, so text scrolling behind them never collides with them.
                         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(navInset + 32.dp).background(
@@ -875,9 +889,9 @@ private fun MikaRoot(
                         PrimaryNavigation(route,
                             modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { if (it.height > 0) navHeight = it.height },
                             backdrop = navBackdrop,
-                        ) { picked ->
-                            if (picked == Route.Chat) nav.reset() else if (nav.current != picked) nav.show(picked)
-                        }
+                            swipe = { tabSwipe?.invoke() },
+                            onSelect = selectTab,
+                        )
                     }
                     var installUpdate by remember { mutableStateOf<ReleaseInfo?>(null) }
                     readyRelease?.let { release ->
