@@ -307,6 +307,24 @@ class HttpMcpEndpointTest {
         }
     }
 
+    @Test(timeout = 20_000) fun slowAnswersWithinServerTimeoutOutliveClientReadTimeout() = runBlocking {
+        // 共享客户端的读超时比 server 的 timeoutSec 短;握手和工具调用在 timeoutSec 内回来就算成功
+        val http = OkHttpClient.Builder().readTimeout(1, TimeUnit.SECONDS).build()
+        server.enqueue(init())
+        server.enqueue(MockResponse().setResponseCode(202))
+        server.enqueue(tools(2, "search").setHeadersDelay(2, TimeUnit.SECONDS))
+        server.enqueue(json("""{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"found"}]}}""")
+            .setHeadersDelay(2, TimeUnit.SECONDS))
+        val connected = HttpMcpEndpoint.connect("slow", server.url("/mcp").toString(), http, timeoutSec = 5)
+        assertTrue(connected.exceptionOrNull().toString(), connected.isSuccess)
+        val endpoint = connected.getOrThrow()
+        try {
+            val result = endpoint.call("search", buildJsonObject {})
+            assertFalse(result.text, result.isError)
+            assertEquals("found", result.text)
+        } finally { endpoint.close() }
+    }
+
     private fun trackingClient(onRead: () -> Unit, onClose: () -> Unit = {}): OkHttpClient =
         OkHttpClient.Builder().addInterceptor { chain ->
             val response = chain.proceed(chain.request())

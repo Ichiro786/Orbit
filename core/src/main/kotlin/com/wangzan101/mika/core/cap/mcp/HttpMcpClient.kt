@@ -59,8 +59,10 @@ class HttpMcpEndpoint private constructor(
     override val instructions: String?,
 ) : McpEndpoint, Closeable {
     private val json = Json { ignoreUnknownKeys = true }
-    // MCP 端点不应该靠重定向跳转;禁止重定向,避免把请求(含认证头)带去别的主机
-    private val client = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
+    // MCP 端点不应该靠重定向跳转;禁止重定向,避免把请求(含认证头)带去别的主机。
+    // 读超时跟随 server 的 timeoutSec,不沿用共享客户端的读超时,否则慢工具会提前失败
+    private val client = http.newBuilder().readTimeout(timeoutSec.toLong(), TimeUnit.SECONDS)
+        .followRedirects(false).followSslRedirects(false).build()
 
     override fun tools(): List<McpToolDescriptor> = tools
     override fun resources(): List<McpResourceDescriptor> = resources
@@ -431,6 +433,7 @@ class HttpMcpEndpoint private constructor(
             headers.forEach { (k, v) -> if (!k.equals("Content-Type", true) && !k.equals("Accept", true)) builder.header(k, v) }
             val request = builder.post(body.toRequestBody(JSON_MEDIA)).build()
             val client = http.newBuilder().callTimeout(timeoutSec.toLong(), TimeUnit.SECONDS)
+                .readTimeout(timeoutSec.toLong(), TimeUnit.SECONDS)
                 .followRedirects(false).followSslRedirects(false).build()
             return client.newCall(request).awaitBody(timeoutSec) { response ->
                 RawResponse(response.code, response.header("Mcp-Session-Id"), response.body?.string().orEmpty())
