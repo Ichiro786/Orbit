@@ -681,7 +681,7 @@ class TaskRun(
             val pr = assemblePrompt(a, priorTurns)
             val t = assembleTools(a, m, ph, mem, rec, pr, web)
             val agent = assembleAgent(a, m, ph, taskGate, mem, rec, pr, web, t, priorTurns)
-            assembleTakeover(a, agent, t)
+            assembleTakeover(a, agent, ph, t)
             val plan = gemini
             val end = if (plan != null) runGeminiPlan(plan, a, rec, mem, t, priorTurns) else withContext(a.tally) { agent.run(pr.runSpec, inbox) }
             resultReadyAtMs = SystemClock.elapsedRealtime()
