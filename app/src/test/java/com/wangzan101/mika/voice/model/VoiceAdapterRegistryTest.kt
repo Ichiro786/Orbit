@@ -447,6 +447,17 @@ class VoiceAdapterRegistryTest {
             val account = existingAccount.copy(provider = provider.copy(baseUrl = server.url("/v1").toString().trimEnd('/')))
             val model = resolved(VoiceModel("s", "voice-1", "Voice", tts = TtsBinding(TtsProtocol.OpenAiSpeech)), account)
             val tts = OpenAiSpeechTtsAdapter(http = OkHttpClient()).create(context, model, TtsCapabilities(formats = setOf("wav")))
+
+            val error = assertThrows(VoiceModelError::class.java) {
+                runBlocking { tts.synthesize(TtsRequest("hello", voice = "tester", format = "wav")) }
+            }
+            assertEquals(VoiceErrorCategory.AUTH_FAILED, error.category)
+            assertTrue(error.cause is ModelError.Auth)
+        } finally {
+            server.shutdown()
+        }
+    }
+
     @Test fun `gemini TTS and STT on a voice-owned account do not double the version path of the binding endpoint`() = runBlocking {
         val server = MockWebServer().apply { start() }
         try {
@@ -470,17 +481,6 @@ class VoiceAdapterRegistryTest {
             val spec = ProviderSttAdapter(SttProtocol.GeminiInline).spec(listen) as SpeechEngineSpec.Provider
             Transcriber(OkHttpClient()).transcribe(spec.provider, "owned-key", spec.model, spec.method, wav, null)
             assertEquals("/v1beta/models/stt-model:generateContent", server.takeRequest().path)
-        } finally {
-            server.shutdown()
-        }
-    }
-
-
-            val error = assertThrows(VoiceModelError::class.java) {
-                runBlocking { tts.synthesize(TtsRequest("hello", voice = "tester", format = "wav")) }
-            }
-            assertEquals(VoiceErrorCategory.AUTH_FAILED, error.category)
-            assertTrue(error.cause is ModelError.Auth)
         } finally {
             server.shutdown()
         }
