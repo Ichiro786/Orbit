@@ -192,7 +192,7 @@ class ModelCatalog(private val http: OkHttpClient) {
     }
 
     suspend fun gemini(baseUrl: String, apiKey: String, headers: Map<String, String> = emptyMap()): ModelListResult = run {
-        val base = endpoint(baseUrl, "/v1beta/models") ?: return@run badUrl()
+        val base = endpoint(baseUrl.trim().trimEnd('/').removeSuffix("/v1beta"), "/v1beta/models") ?: return@run badUrl()
         val all = mutableListOf<ListedModel>()
         var token: String? = null
         repeat(MAX_PAGES) {

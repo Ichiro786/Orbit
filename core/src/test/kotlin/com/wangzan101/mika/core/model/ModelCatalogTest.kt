@@ -240,6 +240,12 @@ class ModelCatalogTest {
         assertEquals("/v1beta/models?pageSize=1000&pageToken=p2", server.takeRequest().path)
     }
 
+    @Test fun geminiBaseUrlEndingInV1betaIsNotDoubled() = runTest {
+        server.enqueue(ok("""{"models":[{"name":"models/gemini-x","supportedGenerationMethods":["generateContent"]}]}"""))
+        assertEquals(listOf(ListedModel("gemini-x")), models(catalog.gemini("$base/v1beta/", "gk")))
+        assertEquals("/v1beta/models?pageSize=1000", server.takeRequest().path)
+    }
+
     @Test fun cloudflareWorkersAiSearchesModelsAndParsesCapabilities() = runTest {
         val json = """{
             "result": [
