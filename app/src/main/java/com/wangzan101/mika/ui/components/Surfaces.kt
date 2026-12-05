@@ -44,6 +44,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.wangzan101.mika.ui.theme.BarSmoke
+import com.wangzan101.mika.ui.theme.DeepSmoke
 import com.wangzan101.mika.ui.theme.MikaColors
 import com.wangzan101.mika.ui.theme.MikaShapes
 import com.wangzan101.mika.ui.theme.MikaSize
@@ -280,10 +282,6 @@ private fun frostSurface(c: MikaColors, backdrop: GlassBackdrop?, shape: Shape, 
     else Modifier.background(Color.White.copy(alpha = 0.58f))
     return fill.border(0.75.dp, rim, shape)
 }
-
-/** The composer's dark smoke and the tab bar's, one step darker; both sit just above the black page. */
-private val BarSmoke = Color(0xFF201F1E)
-private val DeepSmoke = Color(0xFF151515)
 
 private fun glassFill(c: MikaColors, backdrop: GlassBackdrop?, tint: Float?): Color =
     if (backdrop != null) c.glass.copy(alpha = tint ?: if (c.isDark) 0.78f else 0.72f)

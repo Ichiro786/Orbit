@@ -76,6 +76,8 @@ object MikaSize {
     val RowMin = 52.dp
     val Button = 52.dp
     val Composer = 52.dp
+    /** The gap between the floating tab bar's edge and its sliding pill. */
+    val NavInset = 6.dp
     val Icon = 22.dp
     /** 列表行左边的图标块,里面的图形是 [TileIcon]。 */
     val Tile = 30.dp

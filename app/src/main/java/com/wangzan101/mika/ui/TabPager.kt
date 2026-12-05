@@ -21,7 +21,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
+import com.wangzan101.mika.ui.theme.MikaSpace
 import com.wangzan101.mika.ui.theme.MikaTheme
 import com.wangzan101.mika.ui.theme.motion
 import kotlin.math.ceil
@@ -74,7 +74,7 @@ internal fun TabPager(
         state = pager,
         modifier = Modifier.fillMaxSize().pointerInput(still, back) {
             val edge = DrawerEdge.toPx()
-            val fling = FlingVelocity.toPx()
+            val fling = FlingVelocityDp * density
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val fromEdge = if (back > 0f) down.position.x else size.width - down.position.x
@@ -127,7 +127,7 @@ internal fun TabPager(
 }
 
 /** A swipe that starts this close to the left edge belongs to the drawer and the system back gesture. */
-private val DrawerEdge = 24.dp
+private val DrawerEdge = MikaSpace.S24
 
 /** A swipe let go faster than this goes on to the next page in its direction. */
-private val FlingVelocity = 400.dp
+private const val FlingVelocityDp = 400f

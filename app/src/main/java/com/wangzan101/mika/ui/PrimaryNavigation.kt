@@ -51,6 +51,7 @@ import com.wangzan101.mika.ui.components.GlassBackdrop
 import com.wangzan101.mika.ui.components.GlassBar
 import com.wangzan101.mika.ui.theme.MikaIcons
 import com.wangzan101.mika.ui.theme.MikaShapes
+import com.wangzan101.mika.ui.theme.MikaSize
 import com.wangzan101.mika.ui.theme.MikaSpace
 import com.wangzan101.mika.ui.theme.MikaTheme
 import com.wangzan101.mika.ui.theme.motion
@@ -129,7 +130,7 @@ internal fun PrimaryNavigation(
         backdrop = backdrop,
         frosted = true,
         deep = true,
-        contentPadding = 6.dp,
+        contentPadding = MikaSize.NavInset,
     ) {
         Row(
             Modifier.weight(1f).selectableGroup()
@@ -196,7 +197,7 @@ internal fun PrimaryNavigation(
                 val active = selected == tab.route
                 val label = stringResource(tab.label)
                 Column(
-                    Modifier.weight(1f).heightIn(min = 52.dp).testTag("primary-nav-${tab.route.name}").clip(MikaShapes.Pill)
+                    Modifier.weight(1f).heightIn(min = MikaSize.RowMin).testTag("primary-nav-${tab.route.name}").clip(MikaShapes.Pill)
                         .selectable(selected = active, role = Role.Tab, onClick = { onSelect(tab.route) })
                         .semantics { contentDescription = label }
                         .padding(horizontal = MikaSpace.S4, vertical = MikaSpace.S8),
