@@ -290,6 +290,8 @@ internal fun copyGeneratedAudioTree(source: File, target: File, maxBytes: Long):
     if (!target.isDirectory && !target.mkdirs()) return null
     val dest = File(target, "out/audio")
     if (dest.exists() || Files.isSymbolicLink(dest.toPath())) return BranchCopyResult(copied = 0, skipped = 1)
+    // 新分支的工作区还没有 out/,不先建的话最后改名会失败
+    dest.parentFile?.let { mkdirs(it.toPath()) }
     val tmp = File(target, ".audio-tmp-${UUID.randomUUID()}")
     if (!tmp.mkdirs()) return null
     val tmpRoot = tmp.canonicalFile.toPath()
@@ -304,8 +306,6 @@ internal fun copyGeneratedAudioTree(source: File, target: File, maxBytes: Long):
             if (truncated) return
             if (Files.isSymbolicLink(child.toPath())) {
                 skipped++
-    // 新分支的工作区还没有 out/,不先建的话最后改名会失败
-    dest.parentFile?.let { mkdirs(it.toPath()) }
                 continue
             }
             val real = child.canonicalFile.toPath()
