@@ -78,6 +78,13 @@ object MikaSize {
     val Composer = 52.dp
     /** The gap between the floating tab bar's edge and its sliding pill. */
     val NavInset = 6.dp
+    /** The reply-coming pill: as tall as a one-line answer bubble, holding three [TypingDot]s. */
+    val TypingPill = 44.dp
+    val TypingDot = 7.dp
+    /** Space between two typing dots. */
+    val TypingDotGap = 5.dp
+    /** How far a typing dot rises at the top of its wave. */
+    val TypingLift = 4.dp
     val Icon = 22.dp
     /** 列表行左边的图标块,里面的图形是 [TileIcon]。 */
     val Tile = 30.dp

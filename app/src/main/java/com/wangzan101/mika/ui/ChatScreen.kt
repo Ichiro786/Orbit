@@ -209,8 +209,6 @@ import com.wangzan101.mika.ui.theme.MikaSpace
 import com.wangzan101.mika.ui.theme.MikaRadius
 import com.wangzan101.mika.ui.theme.indicator
 import com.wangzan101.mika.ui.theme.indicatorSurface
-import com.wangzan101.mika.ui.theme.shimmerBase
-import com.wangzan101.mika.ui.theme.shimmerShine
 import com.wangzan101.mika.ui.theme.attentionInk
 import com.wangzan101.mika.ui.theme.errorInk
 import com.wangzan101.mika.ui.components.HoldToAllowButton
@@ -1310,8 +1308,8 @@ private fun LazyListScope.exchange(
     if (draftText != null) chatItem(reduceMotion, "d$index") { DraftText(draftText, ex.waitingForModel, reduceMotion) }
     // While the answer is still streaming in, three dots under it say more is coming.
     if (rows.typing) chatItem(reduceMotion, "t$index") { TypingBubble(reduceMotion) }
-    // Thinking, with nothing to show yet: a shimmering "Thinking" line holds the answer's place.
-    if (rows.thinking) chatItem(reduceMotion, "th$index") { ThinkingLine(reduceMotion) }
+    // Nothing to show yet: the same dots pill holds the answer's place, as in Claude Duet.
+    if (rows.thinking) chatItem(reduceMotion, "th$index") { TypingBubble(reduceMotion, thinking = true) }
     waiting.forEach(::steer)
     chatItem(reduceMotion, "r$index") {
         JumpHighlight(highlightKey == "r$index", reduceMotion) {
@@ -1422,71 +1420,49 @@ private fun LiftedMessage(shape: Shape, color: Color, content: @Composable () ->
 /** 对话页里截图缩略图的宽。 */
 private val ChatThumbWidth = 110.dp
 
-/** 正在生成的回答:和完成后的回答一样放在淡灰底上。 */
+/**
+ * The reply-coming pill, measured from Claude Duet: a pill in the answer bubble's own fill and edge, sitting where
+ * the answer will start, with three small dots. One dot at a time rises and brightens, left to right, then all three
+ * rest before the wave goes again. It holds the answer's place before the first words ([thinking]) and stays under a
+ * reply that is still streaming. With reduced motion the dots hold still.
+ */
 @Composable
-internal fun TypingBubble(reduceMotion: Boolean) {
+internal fun TypingBubble(reduceMotion: Boolean, thinking: Boolean = false) {
     val c = MikaTheme.colors
-    val label = stringResource(R.string.chat_working)
+    val label = stringResource(if (thinking) R.string.orbit_call_thinking else R.string.chat_working)
     // One phase for all three dots, read only in their layers, so the wave never recomposes.
     val phase = if (reduceMotion) null else rememberMikaPhase(label = "typing")
+    // It grows in from where the answer will start, so the answer seems to take over from it.
+    val appear = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(Unit) { appear.animateTo(1f, MikaMotion.specs(reduceMotion).pop()) }
     val dot = c.indicator
     Row(
         Modifier.padding(top = 2.dp, bottom = MikaSpace.S12)
-            .background(c.indicatorSurface, MikaShapes.Pill)
-            .padding(horizontal = MikaSpace.S16, vertical = MikaSpace.S16)
+            .graphicsLayer {
+                val a = appear.value
+                alpha = a.coerceIn(0f, 1f)
+                scaleX = 0.8f + 0.2f * a
+                scaleY = 0.8f + 0.2f * a
+                transformOrigin = TransformOrigin(0f, 0.5f)
+            }
+            .height(MikaSize.TypingPill)
+            .background(c.answer, MikaShapes.Pill)
+            .border(0.75.dp, c.edge, MikaShapes.Pill)
+            .padding(horizontal = MikaSpace.S16)
             .semantics { contentDescription = label }
             .testTag("typing-indicator"),
-        horizontalArrangement = Arrangement.spacedBy(MikaSpace.S8),
+        horizontalArrangement = Arrangement.spacedBy(MikaSize.TypingDotGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         repeat(3) { i ->
             Box(
-                Modifier.size(8.dp).graphicsLayer {
+                Modifier.size(MikaSize.TypingDot).graphicsLayer {
                     val lift = phase?.let { typingLift(it.value, i) } ?: 0f
-                    translationY = -lift * 4.dp.toPx()
-                    alpha = 0.6f + 0.4f * lift
+                    translationY = -lift * MikaSize.TypingLift.toPx()
+                    alpha = 0.45f + 0.5f * lift
                 }.background(dot, CircleShape),
             )
         }
-    }
-}
-
-/**
- * The default "thinking" state: a small orbit mark (a faint ring with a dot circling it) and the word
- * "Thinking" with a light sweeping across it. With reduced motion both hold still.
- */
-@Composable
-internal fun ThinkingLine(reduceMotion: Boolean) {
-    val c = MikaTheme.colors
-    val label = stringResource(R.string.orbit_call_thinking)
-    val t = if (reduceMotion) null else rememberMikaPhase(label = "thinking")
-    val base = c.shimmerBase
-    val shine = c.shimmerShine
-    Row(
-        Modifier.padding(start = MikaSpace.S4, top = MikaSpace.S4, bottom = MikaSpace.S16)
-            .semantics { contentDescription = label }
-            .testTag("thinking-indicator"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(MikaSpace.S12),
-    ) {
-        androidx.compose.foundation.Canvas(Modifier.size(MikaSize.TileIcon)) {
-            val r = size.minDimension / 2f - 2.dp.toPx()
-            drawCircle(base.copy(alpha = 0.45f), r, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
-            val a = 2f * PI.toFloat() * (t?.value ?: 0.125f)
-            drawCircle(shine, 2.6.dp.toPx(), Offset(center.x + r * kotlin.math.cos(a), center.y + r * sin(a)))
-        }
-        val p = t?.value ?: 0.5f
-        val sweep = 240f
-        val x = -sweep + p * (sweep * 3f)
-        Text(
-            label,
-            style = MikaType.Body.copy(
-                brush = if (t == null) androidx.compose.ui.graphics.SolidColor(base) else Brush.linearGradient(
-                    0f to base, 0.5f to shine, 1f to base,
-                    start = Offset(x, 0f), end = Offset(x + sweep, 0f),
-                ),
-            ),
-        )
     }
 }
 
