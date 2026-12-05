@@ -816,8 +816,8 @@ class WebScreen(
         return backgroundReads.withPermit {
             val tab = withContext(Dispatchers.Main) {
                 pool.openBackground(task, host.width, host.height).also {
-                    // 按网址读要的是这一刻的页面:默认缓存模式会把没写明有效期的旧副本直接当新的给出来(服务器关着也照给),
-                    // 数据来源就把旧价当现价写进库。临时标签读完就关,不走缓存只多下载一遍,不影响别的标签
+                    // 按网址读要的是这一刻的数据:主文档每次加载都先问服务器(WebTab.load),页面脚本另外拉的价格、库存
+                    // 也可能拿到没写明有效期的旧副本,数据来源就把旧价当现价写进库。临时标签读完就关,整页不走缓存只多下载一遍
                     it.view.settings.cacheMode = WebSettings.LOAD_NO_CACHE
                 }
             }
