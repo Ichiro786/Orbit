@@ -24,6 +24,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.PathMatcher
+import java.nio.file.attribute.PosixFilePermission
 import java.util.regex.PatternSyntaxException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.name
@@ -48,6 +49,19 @@ internal const val PREPARE_WAIT_MS = 120_000L
 private const val MIN_FREE = 500 * MB
 private const val WORKSPACE_WARN = 2 * GB
 private const val WORKSPACE_MAX = 4 * GB
+/** 新建文件的权限位,与设备上 openWrite 新建时用的一致(0600)。 */
+private const val NEW_FILE_MODE = 384
+private val PERM_BITS = mapOf(
+    PosixFilePermission.OWNER_READ to 0x100,
+    PosixFilePermission.OWNER_WRITE to 0x80,
+    PosixFilePermission.OWNER_EXECUTE to 0x40,
+    PosixFilePermission.GROUP_READ to 0x20,
+    PosixFilePermission.GROUP_WRITE to 0x10,
+    PosixFilePermission.GROUP_EXECUTE to 0x8,
+    PosixFilePermission.OTHERS_READ to 0x4,
+    PosixFilePermission.OTHERS_WRITE to 0x2,
+    PosixFilePermission.OTHERS_EXECUTE to 0x1,
+)
 private const val DEFAULT_READ = 65_536
 private const val MAX_WRITE = MB
 private const val MAX_IMAGE = 5 * MB
@@ -398,9 +412,11 @@ internal class SandboxTools(
         val path = t.path
         if (content.size > MAX_WRITE) return fail("file_too_large", "content is ${content.size} bytes; at most 1 MB per write. Write in parts with append.")
         if (sandbox.workspaceBytes(ws) > WORKSPACE_MAX) return fail("storage_low", "The workspace uses more than 4 GB, so writing is refused. Delete files you no longer need.", recoverable = false)
-        // 已有的文件在句柄上核实(普通文件、一个硬链接、在工作区里)之后才截断或接着写
+        // 非 append:同一目录写临时文件再改名,写到一半失败(磁盘满、进程被杀)原文件还在;
+        // append:已有的文件在句柄上核实(普通文件、一个硬链接、在工作区里)之后接着写
         val size = try {
-            sandbox.files.openWrite(t.root, t.rel, append).use { g -> g.write(content); g.currentSize() }
+            if (append) sandbox.files.openWrite(t.root, t.rel, true).use { g -> g.write(content); g.currentSize() }
+            else overwrite(t, content)
         } catch (e: SandboxError) {
             return if (e.code == WorkspaceFileGate.NOT_A_FILE) fail(e.code, "$path exists and is not a regular file (a directory, link or special file). ${e.message}")
             else refused(path, e)
@@ -411,6 +427,28 @@ internal class SandboxTools(
             hint?.let { put("hint", it) }
         })
     }
+
+    /**
+     * 整个换掉 [t] 的内容:先按原来的方式核实已有文件(普通文件、一个硬链接、在根目录里),再在同一目录写临时文件改名。
+     * 改名成功前原文件一直是旧内容,磁盘满或进程被杀只损失临时文件。文件不存在就按新建处理。
+     * 已有文件的权限位跟着保留(openWrite 对已有文件不改权限);读不到时按 [NEW_FILE_MODE]。
+     */
+    private fun overwrite(t: Target, bytes: ByteArray): Long {
+        val mode = try {
+            sandbox.files.openRead(t.root, t.rel).use { fileMode(t.host) ?: NEW_FILE_MODE }
+        } catch (e: SandboxError) {
+            if (e.code != WorkspaceFileGate.FILE_NOT_FOUND) throw e
+            NEW_FILE_MODE
+        }
+        sandbox.files.replace(t.root, t.rel, bytes, mode)
+        return bytes.size.toLong()
+    }
+
+    /** [file] 的权限位;读不到(文件刚被删、系统不支持)时为 null。 */
+    private fun fileMode(file: File): Int? = runCatching {
+        Files.getPosixFilePermissions(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+            .fold(0) { m, p -> m or (PERM_BITS[p] ?: 0) }
+    }.getOrNull()
 
     // 路径段开头的「**/」也匹配零层目录(Java 的 glob 要求至少一层):「**/x.csv」能匹配 x.csv
     private fun globMatcher(g: String): PathMatcher {
