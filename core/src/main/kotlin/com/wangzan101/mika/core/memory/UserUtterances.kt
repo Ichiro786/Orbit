@@ -136,8 +136,8 @@ class UserUtterances {
 
     private companion object {
         const val MIN_QUOTE = 2
-        // 句读;英文句号只在后面是空白或结尾时算(3.5、example.com 里的点不算)
-        val CLAUSE_END = Regex("[,，。;；!！?？\\n]|\\.(?=\\s|$)")
+        // 句读(含日文逗号、阿拉伯文逗号和问号);英文句号只在后面是空白或结尾时算(3.5、example.com 里的点不算)
+        val CLAUSE_END = Regex("[,،、。;；!！?？؟\\n]|\\.(?=\\s|$)")
         val QUOTED = Regex("[「『“\"]([^「」『』“”\"\n]+)[」』”\"]")
         val DIGITS = Regex("\\d+")
         val LATIN = Regex("[A-Za-z][A-Za-z0-9._-]{2,}")
