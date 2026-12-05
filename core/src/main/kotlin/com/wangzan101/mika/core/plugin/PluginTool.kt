@@ -9,6 +9,7 @@ import com.wangzan101.mika.core.tool.Risk
 import com.wangzan101.mika.core.tool.ToolContext
 import com.wangzan101.mika.core.tool.ToolDef
 import com.wangzan101.mika.core.tool.ToolExecution
+import com.wangzan101.mika.core.tool.ToolSchema
 import com.wangzan101.mika.core.tool.Verb
 import com.wangzan101.mika.core.tool.fail
 import kotlinx.serialization.json.Json
@@ -54,13 +55,8 @@ internal class PluginScriptTool(
     private val argsDir: File = File(System.getProperty("java.io.tmpdir"), "mika-plugin-args"),
 ) : AgentTool {
     override val def: ToolDef = spec.let { s ->
-        val props = (s.inputSchema["properties"] as? JsonObject)?.entries
-            ?.associate { (k, v) -> k to (v as? JsonObject ?: JsonObject(emptyMap())) }
-            ?: emptyMap()
-        val required = (s.inputSchema["required"] as? JsonArray)
-            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-            ?: emptyList()
-        ToolDef(s.name, s.description, props, required)
+        val normalized = ToolSchema.normalizeObject(s.inputSchema)
+        ToolDef(s.name, s.description, normalized.props, normalized.required)
     }
     override val verb = Verb.PluginScript
     override val risk: Risk get() = spec.risk
