@@ -19,6 +19,12 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -99,6 +105,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Shape
@@ -484,6 +493,8 @@ fun ChatScreen(
             }
         }
     }
+    // A reaction picked in the menu flies to its badge (see [ReactionGhost]).
+    val reactionFlight = remember { ReactionFlight() }
     /** 收起菜单:倒着放一遍出现的动画,放完再清掉;[then] 当场做。 */
     fun closeMenu(then: () -> Unit = {}) {
         then()
@@ -564,7 +575,7 @@ fun ChatScreen(
                 } }) else null,
                 withdraw = pending?.let { n -> ({ closeMenu { vm.withdrawSteer(n.id) } }) },
                 share = { closeMenu { shareMessage(context, m.text) } },
-                react = reactable?.runId?.let { runId -> { emoji: String -> closeMenu { vm.react(runId, emoji) } } },
+                react = reactable?.runId?.let { runId -> { emoji: String -> reactionFlight.aim(m.key); closeMenu { vm.react(runId, emoji) } } },
                 reaction = reactable?.reaction,
                 saveTask = if (recommendationStore != null && m.from == QuoteMessage.From.You && m.text.isNotBlank()) ({
                     closeMenu { saveTaskPrompt = m.text }
@@ -596,9 +607,11 @@ fun ChatScreen(
     val flight = remember { SendFlight() }
     val typed = remember { TypedText() }
     PageBackground {
-        CompositionLocalProvider(LocalMessageMenu provides menuHost, LocalSettleRows provides settleRows, LocalSendFlight provides flight) {
+        CompositionLocalProvider(LocalMessageMenu provides menuHost, LocalSettleRows provides settleRows, LocalSendFlight provides flight,
+            LocalReactionFlight provides reactionFlight.takeUnless { reduceMotion }) {
             LazyColumn(
-                Modifier.fillMaxSize().behindMenu(menuOpen) { lift.value }.voiceDim(voiceHolding, reduceMotion).glassSource(backdrop),
+                Modifier.fillMaxSize().behindMenu(menuOpen) { lift.value }.voiceDim(voiceHolding, reduceMotion)
+                    .headerFade { topHeight }.glassSource(backdrop),
                 state = listState,
                 contentPadding = with(density) {
                     PaddingValues(
@@ -659,7 +672,7 @@ fun ChatScreen(
             ?: kept?.let { ChatCopy.KEPT_PAGE to ChatCopy.Tone.Ok }
         // Side chats and channels get a focus header: back to Main Chat, and a pill naming where you are.
         val focus = isSideChat || channel != null
-        val presence = settledPresence(presenceSignal(last, voiceListening))
+        val presence = settledPresence(presenceSignal(last, voiceListening, typing = input.isNotBlank()))
         val subColor = when (sub?.second) {
             ChatCopy.Tone.Accent -> c.accent
             ChatCopy.Tone.Warn -> c.warn
@@ -895,8 +908,11 @@ fun ChatScreen(
                 onShare = a.share, onReact = a.react, reaction = a.reaction,
                 onSaveTask = a.saveTask, onSaveChecklist = a.saveChecklist,
                 onOpenProcess = a.openProcess, onOpenReport = a.openReport, reportNote = a.reportNote,
+                reactionFlight = reactionFlight.takeUnless { reduceMotion },
             )
         }
+        // Over the closing menu, so the picked emoji is seen leaving the bar.
+        if (!reduceMotion) ReactionGhost(reactionFlight)
     }
 
     retryFailures?.takeIf { it.first == ui.conversationId }?.let { (_, details) ->
@@ -1267,7 +1283,7 @@ private fun LazyListScope.exchange(
                 UserBubble(ex.goal, conversationId, key = "u$index")
                 ex.orbitReaction?.let { emoji ->
                     ReactionBadge(emoji, stringResource(R.string.chat_reaction_orbit, emoji),
-                        Modifier.padding(end = MikaSpace.S12).offset(y = (-8).dp))
+                        Modifier.padding(end = MikaSpace.S12).offset(y = (-8).dp), popIn = ex.live && !reduceMotion)
                 }
             }
         }
@@ -1321,7 +1337,8 @@ private fun LazyListScope.exchange(
                     ReactionBadge(emoji, stringResource(R.string.chat_reaction_yours, emoji),
                         Modifier.padding(start = MikaSpace.S12).offset(y = (-18).dp).clickable(role = Role.Button) {
                             ex.runId?.let { vm.react(it, emoji) }
-                        })
+                        },
+                        flight = LocalReactionFlight.current, flightKey = "r$index")
                 }
             }
         }
@@ -2228,8 +2245,11 @@ internal fun Composer(
                 Box(Modifier.weight(1f).padding(start = if (showAttach) 2.dp else MikaSpace.S12, end = MikaSpace.S4, top = MikaSpace.S8, bottom = MikaSpace.S8)) {
                     val converting = vState is HoldToTalk.State.Converting
                     if (text.isEmpty() && !converting) {
-                        if (vh != null) VoicePlaceholder(mode, followUpMode)
-                        else Text(ChatCopy.placeholder(mode, hasHistory, followUpMode), style = MikaType.Body, color = c.ink3, maxLines = 1)
+                        // "Message Orbit" and "Say the next task…" blend into each other when a task starts or ends.
+                        val hint = if (vh != null) ChatCopy.voicePlaceholder(mode, followUpMode) else ChatCopy.placeholder(mode, hasHistory, followUpMode)
+                        Crossfade(hint, Modifier.fillMaxWidth(), animationSpec = MikaMotion.specs(reduceMotion).effectsDefault(), label = "composer-hint") { shown ->
+                            Text(shown, style = MikaType.Body, color = c.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     BasicTextField(
                         shownValue,
@@ -2275,7 +2295,14 @@ internal fun Composer(
                     }
                 }
                 // 任务在跑时停止一直在;写了字再多一个发送,发出去的话交给当前任务
-                if (busy) {
+                // Stop and send grow and fade in place of each other (one shrinks as the other grows, so the field
+                // never jumps), and the send fill eases in as you start typing, as on Claude Duet.
+                val motion = MikaMotion.specs(reduceMotion)
+                val swapIn = fadeIn(motion.effectsFast()) + scaleIn(motion.snappy(), initialScale = ComposerSwapScale) +
+                    expandHorizontally(motion.snappy(), expandFrom = Alignment.CenterHorizontally)
+                val swapOut = fadeOut(motion.effectsFast()) + scaleOut(motion.snappy(), targetScale = ComposerSwapScale) +
+                    shrinkHorizontally(motion.snappy(), shrinkTowards = Alignment.CenterHorizontally)
+                AnimatedVisibility(busy, enter = swapIn, exit = swapOut, label = "composer-stop") {
                     Box(
                         Modifier.minimumInteractiveComponentSize().size(MikaSize.IconButton).background(c.ink, CircleShape).clip(CircleShape)
                             .clickable(onClickLabel = stringResource(R.string.chat_stop), onClick = onStop),
@@ -2284,15 +2311,21 @@ internal fun Composer(
                         Icon(MikaIcons.Stop, stringResource(R.string.chat_stop), Modifier.size(26.dp), tint = c.bg)
                     }
                 }
-                if (!busy || canSend) {
+                val sendFill by animateColorAsState(
+                    if (canSend) { if (editorial) c.ink else c.accent } else c.greySoft, motion.effectsDefault(), label = "send-fill",
+                )
+                val sendTint by animateColorAsState(
+                    if (canSend) { if (editorial) c.bg else c.onAccent } else c.ink3, motion.effectsDefault(), label = "send-tint",
+                )
+                AnimatedVisibility(!busy || canSend, enter = swapIn, exit = swapOut, label = "composer-send") {
                     Box(
                         Modifier.minimumInteractiveComponentSize().size(MikaSize.IconButton)
-                            .background(if (canSend) { if (editorial) c.ink else c.accent } else c.greySoft, CircleShape)
+                            .drawBehind { drawCircle(sendFill) }
                             .clip(CircleShape)
                             .clickable(enabled = canSend, onClickLabel = stringResource(R.string.chat_send)) { closeAttach(); onSend() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(MikaIcons.Up, stringResource(R.string.chat_send), Modifier.size(20.dp), tint = if (canSend) { if (editorial) c.bg else c.onAccent } else c.ink3)
+                        Icon(MikaIcons.Up, stringResource(R.string.chat_send), Modifier.size(20.dp), tint = sendTint)
                     }
                 }
             }
@@ -2302,6 +2335,33 @@ internal fun Composer(
         }
     }
 }
+
+/**
+ * Messages fade to nothing as they slide under the header instead of meeting a hard edge, on every Android
+ * version and on a black background. Fully clear up to [HeaderFade] above the header's bottom ([headerPx]),
+ * fully shown from the header's bottom down, so a list at rest is never dimmed. Applied outside the glass
+ * source, so the header's blur (Android 12 and up) still has the unfaded messages to blur.
+ */
+private fun Modifier.headerFade(headerPx: () -> Int): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val bottom = headerPx().toFloat()
+            if (bottom <= 0f || size.height <= 0f) return@drawWithContent
+            val start = (bottom - HeaderFade.toPx()).coerceAtLeast(0f)
+            drawRect(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    (start / size.height).coerceIn(0f, 1f) to Color.Transparent,
+                    (bottom / size.height).coerceIn(0f, 1f) to Color.Black,
+                    1f to Color.Black,
+                ),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+
+/** Stop and send start from (and shrink to) this scale when they swap. */
+private const val ComposerSwapScale = 0.6f
 
 /** Height of the fade under the chat header. */
 private val HeaderFade = 44.dp

@@ -587,7 +587,7 @@ private fun HubHint(text: String) {
 }
 
 internal fun presenceLabel(state: PresenceState, ready: Boolean = true): Int = when (state) {
-    PresenceState.Idle -> if (ready) R.string.orbit_hub_ready else R.string.banner_no_model
+    PresenceState.Idle, PresenceState.Typing -> if (ready) R.string.orbit_hub_ready else R.string.banner_no_model
     PresenceState.Listening -> R.string.orbit_hub_listening
     PresenceState.Thinking -> R.string.orbit_hub_thinking
     PresenceState.Working -> R.string.orbit_hub_working

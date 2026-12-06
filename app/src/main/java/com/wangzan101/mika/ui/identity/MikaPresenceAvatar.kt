@@ -1,8 +1,7 @@
 package com.wangzan101.mika.ui.identity
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,9 +9,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,6 +28,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -38,21 +38,44 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import com.wangzan101.mika.ui.theme.MikaMotion
-import com.wangzan101.mika.ui.theme.loop
 import com.wangzan101.mika.ui.theme.MikaSize
 
-enum class PresenceState { Idle, Listening, Thinking, Working, NeedsUser, Success, Error }
+enum class PresenceState { Idle, Typing, Listening, Thinking, Working, NeedsUser, Success, Error }
 
-/** Loop length of each living state; success and error settle instead of looping. */
-/** Loop length of each state in beats of the shared [MikaMotion.LOOP_MS] rhythm. */
+/** Loop length of each state in beats of the shared [MikaMotion.LOOP_MS] rhythm; success and error settle instead of looping. */
 private fun loopBeats(state: PresenceState): Float? = when (state) {
     PresenceState.Idle -> 3f
+    PresenceState.Typing -> 1.5f
     PresenceState.Listening -> 1.5f
     PresenceState.Thinking -> 1f
     PresenceState.Working -> 1.5f
     PresenceState.NeedsUser -> 2f
     PresenceState.Success, PresenceState.Error -> null
 }
+
+/**
+ * How each state bends the mark's wave: thinking flattens it and rolls a swell through it, working stretches it
+ * and keeps it rolling, typing lifts it a little toward you. The avatar mixes these by each state's weight.
+ */
+private fun waveAmp(state: PresenceState): Float = when (state) {
+    PresenceState.Typing -> 1.12f
+    PresenceState.Thinking -> 0.7f
+    PresenceState.Working -> 1.2f
+    PresenceState.NeedsUser -> 1.1f
+    PresenceState.Error -> 0.85f
+    else -> 1f
+}
+
+private fun waveRipple(state: PresenceState): Float = when (state) {
+    PresenceState.Typing -> 0.3f
+    PresenceState.Listening -> 0.8f
+    PresenceState.Thinking -> 1f
+    PresenceState.Working -> 0.6f
+    else -> 0f
+}
+
+/** How close the loop speed (loops per second) must get before its ease counts as done. */
+private const val SpeedThreshold = 0.001f
 
 /** A smooth 0..1..0 swing over one loop, so a restarting phase never jumps. */
 private fun swing(p: Float): Float = sin(2f * PI.toFloat() * p)
@@ -71,6 +94,8 @@ private fun DrawScope.orbGeometry(markScale: Float): OrbGeometry {
  * working orbits, needs-you sends out rays, success settles inside a halo. A caller supplies the
  * visible or accessible status text. One phase float drives every loop and is only read while
  * drawing, so the avatar never recomposes per frame; reduced motion shows each state as a still.
+ * A change of state never restarts anything: the phase keeps turning at the new state's speed, and
+ * each state's effects and wave shape blend in by a weight while the old state's blend out.
  */
 @Composable
 fun MikaPresenceAvatar(
@@ -88,22 +113,27 @@ fun MikaPresenceAvatar(
         onDispose { lifecycle.removeObserver(observer) }
     }
     val animate = started && !reduceMotion
-    val loop = if (animate) loopBeats(state) else null
-    val phase: State<Float>? = if (loop != null) key(loop) {
-        rememberInfiniteTransition(label = "presence").animateFloat(
-            initialValue = 0f, targetValue = 1f,
-            animationSpec = MikaMotion.loop(loop),
-            label = "presence-phase",
-        )
-    } else null
-    // Each new state grows in (rings, rays, halo) instead of popping; success uses it to settle.
-    val arrive = remember { Animatable(1f) }
+    val motion = MikaMotion.specs(reduceMotion = !animate)
+    // One phase that never resets: a new state changes how fast it turns, never where it is, so loops carry on.
+    // Loops per second; the spring's threshold is small enough that a slow loop still eases into a fast one.
+    val targetSpeed = if (animate) loopBeats(state)?.let { 1_000f / (it * MikaMotion.LOOP_MS) } ?: 0f else 0f
+    val speed = animateFloatAsState(targetSpeed, motion.gentle(SpeedThreshold), label = "presence-speed")
+    val phase = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(animate) {
+        if (!animate) return@LaunchedEffect
+        var last = 0L
+        while (true) withFrameNanos { now ->
+            if (last != 0L) phase.floatValue = (phase.floatValue + (now - last) / 1_000_000_000f * speed.value) % 1f
+            last = now
+        }
+    }
+    // Every state keeps a weight; the new one grows in while the old one fades out, so a change is a morph.
+    val weights = remember { PresenceState.entries.associateWith { Animatable(if (it == state) 1f else 0f) } }
     LaunchedEffect(state, animate) {
-        if (animate) {
-            arrive.snapTo(0f)
-            val motion = MikaMotion.specs(reduceMotion = false)
-            arrive.animateTo(1f, if (state == PresenceState.Success) motion.spatialSlow() else motion.spatialDefault())
-        } else arrive.snapTo(1f)
+        weights.forEach { (s, w) ->
+            val target = if (s == state) 1f else 0f
+            if (animate) launch { w.animateTo(target, motion.gentle()) } else w.snapTo(target)
+        }
     }
     val glow = orbitIdentityPalette(MikaTheme.identity, dark).glow
     val error = if (MikaTheme.identity == OrbitIdentityMode.Monochrome) glow else MikaTheme.colors.bad
@@ -112,19 +142,21 @@ fun MikaPresenceAvatar(
     val markScale = if (framed) 0.84f else 1f
     Box(modifier.size(MikaSize.IconButton), contentAlignment = Alignment.Center) {
         Canvas(Modifier.matchParentSize()) {
-            val p = phase?.value ?: 0f
-            val a = arrive.value
+            val p = if (animate) phase.floatValue else 0f
             val g = orbGeometry(markScale)
             if (framed) {
-                val base = when (state) {
-                    PresenceState.NeedsUser -> if (dark) 0.22f else 0.16f
-                    PresenceState.Success -> if (dark) 0.20f else 0.14f
-                    else -> if (dark) 0.13f else 0.09f
+                var base = 0f
+                weights.forEach { (s, w) ->
+                    base += w.value * when (s) {
+                        PresenceState.NeedsUser -> if (dark) 0.22f else 0.16f
+                        PresenceState.Success -> if (dark) 0.20f else 0.14f
+                        else -> if (dark) 0.13f else 0.09f
+                    }
                 }
-                val breath = if (state == PresenceState.Idle && phase != null) swing(p) * 0.02f else 0f
+                val breath = if (animate) swing(p) * 0.02f * weights.getValue(PresenceState.Idle).value else 0f
                 drawCircle(
                     Brush.radialGradient(
-                        0f to glow.copy(alpha = base + breath).compositeOver(surface),
+                        0f to glow.copy(alpha = (base + breath).coerceIn(0f, 1f)).compositeOver(surface),
                         0.68f to surface,
                         1f to surface,
                         center = Offset(size.width * 0.5f, size.height * 0.56f),
@@ -133,23 +165,54 @@ fun MikaPresenceAvatar(
                 )
                 drawCircle(edge, style = Stroke(width = g.box * 0.015f))
             }
-            behind(state, g, p, phase != null, a, glow)
+            weights.forEach { (s, w) -> if (w.value > 0.01f) behind(s, g, p, animate, w.value, glow) }
         }
-        MikaMark(Modifier.fillMaxSize(markScale).graphicsLayer {
-            val moving = phase != null
-            val p = phase?.value ?: 0f
-            val scale = when (state) {
-                PresenceState.Idle -> if (moving) 1f + swing(p) * 0.022f else 1f
-                PresenceState.Success -> 0.92f + 0.08f * arrive.value
-                else -> 1f
-            }
-            scaleX = scale
-            scaleY = scale
-            translationX = if (state == PresenceState.Thinking && moving) swing(p) * size.width * 0.025f else 0f
-        }, dark)
+        MikaMark(
+            Modifier.fillMaxSize(markScale).graphicsLayer {
+                val p = if (animate) phase.floatValue else 0f
+                var scale = 0f
+                var sway = 0f
+                var lift = 0f
+                var total = 0f
+                weights.forEach { (s, weight) ->
+                    val w = weight.value
+                    total += w
+                    scale += w * when (s) {
+                        PresenceState.Idle -> if (animate) 1f + swing(p) * 0.022f else 1f
+                        PresenceState.Typing -> 1.03f
+                        // Success dips a touch and settles back as it takes over.
+                        PresenceState.Success -> 0.92f + 0.08f * w
+                        else -> 1f
+                    }
+                    if (s == PresenceState.Thinking && animate) sway += w * swing(p) * size.width * 0.025f
+                    // Typing leans the mark toward the composer below it.
+                    if (s == PresenceState.Typing) lift += w * size.height * 0.03f
+                }
+                // A state change interrupted mid-blend can leave the weights short of 1; share them out again.
+                val norm = if (total > 0.01f) total else 1f
+                scaleX = scale / norm
+                scaleY = scale / norm
+                translationX = sway
+                translationY = lift
+            },
+            dark,
+            bend = {
+                var amp = 0f
+                var ripple = 0f
+                var total = 0f
+                weights.forEach { (s, w) ->
+                    total += w.value
+                    amp += w.value * waveAmp(s)
+                    ripple += w.value * waveRipple(s)
+                }
+                val norm = if (total > 0.01f) total else 1f
+                WaveBend(amp / norm, if (animate) ripple / norm else 0f, if (animate) phase.floatValue else 0f)
+            },
+        )
         Canvas(Modifier.matchParentSize()) {
-            val p = phase?.value ?: 0f
-            front(state, orbGeometry(markScale), p, phase != null, arrive.value, glow, error)
+            val p = if (animate) phase.floatValue else 0f
+            val g = orbGeometry(markScale)
+            weights.forEach { (s, w) -> if (w.value > 0.01f) front(s, g, p, animate, w.value, glow, error) }
         }
     }
 }
