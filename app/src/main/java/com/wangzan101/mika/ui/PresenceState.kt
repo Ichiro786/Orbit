@@ -18,10 +18,13 @@ internal const val SUCCESS_HOLD_MS = 3_000L
  */
 internal data class PresenceSignal(val state: PresenceState, val successUntil: Long? = null)
 
-/** Presentation only: never infer activity from an old conversation. */
-internal fun presenceSignal(exchange: Exchange?, listening: Boolean): PresenceSignal {
+/**
+ * Presentation only: never infer activity from an old conversation. [typing] is true while the composer has
+ * text; it only shows when nothing is running, so a live task always wins.
+ */
+internal fun presenceSignal(exchange: Exchange?, listening: Boolean, typing: Boolean = false): PresenceSignal {
     if (listening) return PresenceSignal(PresenceState.Listening)
-    if (exchange == null || !exchange.live) return PresenceSignal(PresenceState.Idle)
+    if (exchange == null || !exchange.live) return PresenceSignal(if (typing) PresenceState.Typing else PresenceState.Idle)
     val state = when (val status = exchange.status) {
         is ExchangeStatus.NeedsConfirmation, is ExchangeStatus.NeedsInput,
         is ExchangeStatus.NeedsTakeover, ExchangeStatus.WaitingUnlock -> PresenceState.NeedsUser

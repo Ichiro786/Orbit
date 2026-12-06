@@ -4,6 +4,23 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.positionInRoot
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.PI
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -280,6 +297,7 @@ internal fun MessageMenu(
     onOpenProcess: (() -> Unit)? = null,
     onOpenReport: (() -> Unit)? = null,
     reportNote: String? = null,
+    reactionFlight: ReactionFlight? = null,
 ) {
     LongPressMenu(
         target.bounds, progress, pane = stringResource(R.string.chat_message_actions), tag = "message-menu",
@@ -302,16 +320,20 @@ internal fun MessageMenu(
         },
         onDismiss = onDismiss,
         alignEnd = target.from == QuoteMessage.From.You,
-        header = onReact?.let { react -> { ReactionBar(reaction, react) } },
+        header = onReact?.let { react -> { ReactionBar(reaction, react, reactionFlight) } },
         lifted = target.lifted,
     )
 }
 
-/** The row of reactions over a long-pressed reply; the one already picked sits on a tinted circle. */
+/**
+ * The row of reactions over a long-pressed reply; the one already picked sits on a tinted circle. With a
+ * [flight], picking a new emoji lifts it off from where it sits here so it can fly to its badge.
+ */
 @Composable
-internal fun ReactionBar(picked: String?, onPick: (String) -> Unit) {
+internal fun ReactionBar(picked: String?, onPick: (String) -> Unit, flight: ReactionFlight? = null) {
     val c = MikaTheme.colors
     val shape = RoundedCornerShape(MikaRadius.Xxl)
+    val spots = remember { mutableMapOf<String, Rect>() }
     Row(
         Modifier.floatShadow(c, shape).background(c.surface, shape).border(0.5.dp, c.hair, shape)
             .padding(horizontal = MikaSpace.S8, vertical = MikaSpace.S4).testTag("reaction-bar"),
@@ -321,9 +343,15 @@ internal fun ReactionBar(picked: String?, onPick: (String) -> Unit) {
             val on = emoji == picked
             val label = stringResource(R.string.chat_react_with, emoji)
             Box(
-                Modifier.size(44.dp).clip(CircleShape)
+                Modifier.size(44.dp)
+                    .onGloballyPositioned { spots[emoji] = it.boundsInRoot() }
+                    .clip(CircleShape)
                     .background(if (on) c.fill else Color.Transparent, CircleShape)
-                    .clickable(role = Role.Button, onClickLabel = label) { onPick(emoji) }
+                    .clickable(role = Role.Button, onClickLabel = label) {
+                        // Picking the reaction already there takes it off, so nothing flies.
+                        if (!on) spots[emoji]?.let { flight?.lift(emoji, it) }
+                        onPick(emoji)
+                    }
                     .semantics { contentDescription = label; selected = on }
                     .testTag("react-$emoji"),
                 contentAlignment = Alignment.Center,
@@ -332,18 +360,166 @@ internal fun ReactionBar(picked: String?, onPick: (String) -> Unit) {
     }
 }
 
-/** A reaction under a bubble, overlapping its bottom edge a little, like a sticker. */
+/**
+ * A reaction under a bubble, overlapping its bottom edge a little, like a sticker. When [flight] is carrying
+ * this [emoji] to the row [flightKey], the badge tells the flight where it sits, grows its chip in while the
+ * emoji travels, and keeps its own emoji hidden until the flying one lands; then the emoji pops from 1.2x
+ * back to size, as on Claude Duet. [popIn] does the landing alone, for a reaction that arrives without a pick.
+ */
 @Composable
-internal fun ReactionBadge(emoji: String, description: String, modifier: Modifier = Modifier) {
+internal fun ReactionBadge(
+    emoji: String,
+    description: String,
+    modifier: Modifier = Modifier,
+    flight: ReactionFlight? = null,
+    flightKey: String? = null,
+    popIn: Boolean = false,
+) {
     val c = MikaTheme.colors
+    val motion = MikaTheme.motion
+    val mine = flight != null && flightKey != null && flight.key == flightKey && flight.emoji == emoji
+    val chip = remember { Animatable(if (mine || popIn) 0f else 1f) }
+    val glyph = remember { Animatable(if (popIn) 1.2f else 1f) }
+    // Orbit's own reaction has no flight: the chip grows in and the emoji pops on it in the same beat.
+    LaunchedEffect(Unit) {
+        if (!popIn) return@LaunchedEffect
+        launch { chip.animateTo(1f, motion.snappy()) }
+        glyph.animateTo(1f, motion.pop())
+    }
+    LaunchedEffect(mine) {
+        if (mine) {
+            chip.snapTo(0f)
+            chip.animateTo(1f, motion.snappy())
+        } else if (!popIn) chip.snapTo(1f)
+    }
+    val popping = if (mine && flight != null && flight.landed) flight.id else -1
+    LaunchedEffect(popping) {
+        if (popping < 0) return@LaunchedEffect
+        try {
+            glyph.snapTo(1.2f)
+            glyph.animateTo(1f, motion.pop())
+        } finally {
+            withContext(NonCancellable) { glyph.snapTo(1f) }
+        }
+        flight?.let { if (it.id == popping) it.clear() }
+    }
     Box(
-        modifier.background(c.surface, CircleShape).border(1.5.dp, c.bg, CircleShape)
+        modifier
+            .onGloballyPositioned { if (mine) flight?.to = it.boundsInRoot() }
+            .graphicsLayer { scaleX = chip.value; scaleY = chip.value; alpha = chip.value }
+            .background(c.surface, CircleShape).border(1.5.dp, c.bg, CircleShape)
             .padding(horizontal = MikaSpace.S8, vertical = MikaSpace.S4)
             .semantics { contentDescription = description }
             .testTag("reaction-badge"),
         contentAlignment = Alignment.Center,
-    ) { Text(emoji, style = MikaType.Body) }
+    ) {
+        Text(
+            emoji,
+            Modifier.graphicsLayer {
+                val hidden = flight != null && flightKey != null && flight.key == flightKey && flight.emoji == emoji && !flight.landed
+                alpha = if (hidden) 0f else 1f
+                scaleX = glyph.value
+                scaleY = glyph.value
+            },
+            style = MikaType.Body,
+        )
+    }
 }
+
+/**
+ * A reaction on its way from the picker to its badge: the [emoji], where it was picked ([from]), the row it
+ * belongs to ([key], set once the pick is known to land on a reply) and where that row's badge is laid out
+ * ([to]). [landed] flips when the flying copy arrives, and the badge then takes over. Root coordinates.
+ */
+@Stable
+internal class ReactionFlight {
+    var id by mutableIntStateOf(0)
+    var emoji by mutableStateOf<String?>(null)
+    var from by mutableStateOf<Rect?>(null)
+    var key by mutableStateOf<String?>(null)
+    var to by mutableStateOf<Rect?>(null)
+    var landed by mutableStateOf(false)
+
+    fun lift(emoji: String, from: Rect) {
+        id++
+        key = null
+        to = null
+        landed = false
+        this.from = from
+        this.emoji = emoji
+    }
+
+    /** The picked emoji goes to the badge of row [key]. */
+    fun aim(key: String) {
+        if (emoji != null && !landed) this.key = key
+    }
+
+    fun clear() {
+        emoji = null
+        from = null
+        key = null
+        to = null
+        landed = false
+    }
+}
+
+/**
+ * The picked emoji flying from the reaction bar to its badge on a critically damped spring, shrinking from the
+ * bar's size to the badge's and rising a little on the way, so it reads as thrown. Dropped if no badge shows up.
+ */
+@Composable
+internal fun BoxScope.ReactionGhost(f: ReactionFlight) {
+    val emoji = f.emoji ?: return
+    if (f.landed) return
+    val id = f.id
+    val motion = MikaTheme.motion
+    val density = LocalDensity.current
+    val progress = remember(id) { Animatable(0f) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(id) {
+        val to = withTimeoutOrNull(ReactionLandingWait) { snapshotFlow { f.to }.first { it != null } }
+        if (to == null) {
+            if (f.id == id) f.clear()
+            return@LaunchedEffect
+        }
+        progress.animateTo(1f, motion.snappy())
+        if (f.id == id) f.landed = true
+    }
+    val shrink = MikaType.Body.fontSize.value / MikaType.Headline.fontSize.value
+    val rise = with(density) { MikaSpace.S24.toPx() }
+    Box(Modifier.matchParentSize().onGloballyPositioned { origin = it.positionInRoot() }) {
+        Text(
+            emoji,
+            Modifier
+                .layout { measurable, _ ->
+                    val placeable = measurable.measure(androidx.compose.ui.unit.Constraints())
+                    val from = f.from ?: return@layout layout(0, 0) {}
+                    val to = f.to ?: from
+                    val t = progress.value
+                    val x = from.center.x + (to.center.x - from.center.x) * t
+                    val y = from.center.y + (to.center.y - from.center.y) * t - rise * sin(PI.toFloat() * t)
+                    layout(placeable.width, placeable.height) {
+                        placeable.place(
+                            (x - origin.x - placeable.width / 2f).roundToInt(),
+                            (y - origin.y - placeable.height / 2f).roundToInt(),
+                        )
+                    }
+                }
+                .graphicsLayer {
+                    val scale = 1f + (shrink - 1f) * progress.value
+                    scaleX = scale
+                    scaleY = scale
+                },
+            style = MikaType.Headline,
+        )
+    }
+}
+
+/** The reaction a flight is aimed at, for rows inside the chat list. */
+internal val LocalReactionFlight = compositionLocalOf<ReactionFlight?> { null }
+
+/** How long a picked reaction waits for its badge before the flight is dropped. */
+private const val ReactionLandingWait = 1_000L
 
 /** 菜单开着时后面那层:安卓 12 起按出现的进度模糊([MenuBlur]),无障碍也只读菜单。菜单没开时什么也不加。 */
 internal fun Modifier.behindMenu(open: Boolean, progress: () -> Float): Modifier =

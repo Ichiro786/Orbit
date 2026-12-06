@@ -62,4 +62,21 @@ class PresenceStateTest {
         assertEquals(1f, typingLift(0.5f, 2), 0.001f)
         assertEquals(0f, typingLift(0.95f, 0), 0.001f)
     }
+
+    @Test fun typingShowsOnlyWhenNothingRuns() {
+        assertEquals(PresenceState.Typing, presenceSignal(null, false, typing = true).state)
+        assertEquals(PresenceState.Typing, presenceSignal(live.copy(live = false), false, typing = true).state)
+        assertEquals(PresenceState.Working, presenceSignal(live, false, typing = true).state)
+        assertEquals(PresenceState.Listening, presenceSignal(null, true, typing = true).state)
+    }
+
+    @Test fun bendingTheWaveKeepsTheRestingMarkAtRest() {
+        val rest = com.wangzan101.mika.ui.identity.WaveBend()
+        assertEquals(44f, com.wangzan101.mika.ui.identity.bendY(rest, 30f, 44f), 0.001f)
+        // Flattening pulls a point toward the wave's middle; a swell lifts it.
+        val flat = com.wangzan101.mika.ui.identity.WaveBend(amp = 0.5f)
+        assertEquals(49f, com.wangzan101.mika.ui.identity.bendY(flat, 30f, 44f), 0.001f)
+        val swell = com.wangzan101.mika.ui.identity.WaveBend(ripple = 1f, phase = 0f)
+        assertEquals(58f, com.wangzan101.mika.ui.identity.bendY(swell, 25f, 54f), 0.001f)
+    }
 }
