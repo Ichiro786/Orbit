@@ -74,6 +74,22 @@ object MikaMotion {
         const val EFFECTS_FAST = 3800f
         const val EFFECTS_DEFAULT = 1600f
         const val EFFECTS_SLOW = 800f
+
+        // Duet-measured springs, for the moments that should feel like one object travelling.
+        /** Damping 1: rows settling, a sent message landing, a button swapping. ~350ms, no overshoot. */
+        const val SNAPPY = 500f
+        /** The nav pill's front edge (spatial damping). Faster than the back edge, so the pill stretches. */
+        const val PILL_LEAD = 600f
+        /** The nav pill's back edge (spatial damping). */
+        const val PILL_TRAIL = 300f
+        /** A full-width page slide that overshoots by about 17px. */
+        const val PAGE = 380f
+        const val PAGE_DAMPING = 0.82f
+        /** A small thing landing with a pop (a reaction settling from 1.2x). */
+        const val POP = 700f
+        const val POP_DAMPING = 0.55f
+        /** Damping 1, slow: blends between avatar states. */
+        const val GENTLE = 200f
     }
 
     /** Durations in milliseconds, for the few cases that need a tween. Nothing the user waits on exceeds [MEDIUM]. */
@@ -145,6 +161,18 @@ class MotionSpecs private constructor(val reduced: Boolean) {
     /** Playful moments only. */
     fun <T> bouncy(threshold: T? = null): FiniteAnimationSpec<T> =
         springOf(MikaMotion.Springs.BOUNCY_DAMPING, MikaMotion.Springs.BOUNCY, threshold)
+
+    // Duet-measured springs; see [MikaMotion.Springs] for where each belongs.
+    fun <T> snappy(threshold: T? = null): FiniteAnimationSpec<T> = springOf(1f, MikaMotion.Springs.SNAPPY, threshold)
+    fun <T> pillLead(threshold: T? = null): FiniteAnimationSpec<T> =
+        springOf(MikaMotion.Springs.SPATIAL_DAMPING, MikaMotion.Springs.PILL_LEAD, threshold)
+    fun <T> pillTrail(threshold: T? = null): FiniteAnimationSpec<T> =
+        springOf(MikaMotion.Springs.SPATIAL_DAMPING, MikaMotion.Springs.PILL_TRAIL, threshold)
+    fun <T> page(threshold: T? = null): FiniteAnimationSpec<T> =
+        springOf(MikaMotion.Springs.PAGE_DAMPING, MikaMotion.Springs.PAGE, threshold)
+    fun <T> pop(threshold: T? = null): FiniteAnimationSpec<T> =
+        springOf(MikaMotion.Springs.POP_DAMPING, MikaMotion.Springs.POP, threshold)
+    fun <T> gentle(threshold: T? = null): FiniteAnimationSpec<T> = springOf(1f, MikaMotion.Springs.GENTLE, threshold)
 
     // Effects: colour and alpha. Never bounce.
     fun <T> effectsFast(): FiniteAnimationSpec<T> = springOf(MikaMotion.Springs.EFFECTS_DAMPING, MikaMotion.Springs.EFFECTS_FAST)
