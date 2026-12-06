@@ -5,6 +5,7 @@ import com.wangzan101.mika.core.guard.OperationGuards
 import com.wangzan101.mika.core.action.ActionExecutor
 import com.wangzan101.mika.core.action.ActionRecorder
 import com.wangzan101.mika.core.gate.ConfirmationGate
+import com.wangzan101.mika.core.gate.TargetAppRestoreFailed
 import com.wangzan101.mika.core.knowledge.Link
 import com.wangzan101.mika.core.record.RunEvent
 import com.wangzan101.mika.core.record.RunSink
@@ -234,6 +235,18 @@ class ReplayerTest {
         assertEquals(0, (out as ReplayOutcome.Diverged).done)
         assertFalse(out.executed)
         assertTrue(s.taps.isEmpty()); assertTrue(s.typed.isEmpty())
+    }
+
+    @Test fun targetRestoreFailureReturnsToModelBeforeAnyStep() = runTest {
+        val s = Notes.screen()
+        val message = "Could not reopen com.notes."
+        val out = replayer(s, gate = { throw TargetAppRestoreFailed("com.notes", message) })
+            .run(RouteChoice(Notes.route(), listOf("x"))) as ReplayOutcome.Diverged
+        assertEquals(0, out.done)
+        assertFalse(out.executed)
+        assertEquals("target_app_restore_failed", out.error)
+        assertEquals(message, out.seen)
+        assertTrue(s.taps.isEmpty())
     }
 
     // 执行前就被拒(另一个任务占着 App):executed 为假,错误码交给模型

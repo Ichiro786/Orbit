@@ -60,7 +60,9 @@ import com.wangzan101.mika.ui.VoiceWave
 import com.wangzan101.mika.ui.theme.MikaIcons
 import com.wangzan101.mika.ui.theme.MikaTheme
 import com.wangzan101.mika.voice.HoldToTalk
+import com.wangzan101.mika.voice.SpeechEndDetector
 import com.wangzan101.mika.voice.SpeechEngineSpec
+import com.wangzan101.mika.voice.SpeechEvent
 import com.wangzan101.mika.voice.VoiceSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -227,7 +229,14 @@ internal class CapsuleTalk(
         startedAt = SystemClock.elapsedRealtime()
         hold.press(session)
         active = true
-        collector = scope.launch { session.events.collect { hold.onEvent(it) } }
+        // 没有手指按着、引擎又不会自己断句(除手机自带识别以外的都不会):按音量判断说完了,和会话自己结束一样当「发出」
+        val endOf = if (!byTouch && spec !is SpeechEngineSpec.System) SpeechEndDetector() else null
+        collector = scope.launch {
+            session.events.collect {
+                hold.onEvent(it)
+                if (it is SpeechEvent.Level && endOf?.onLevel(it.value, SystemClock.elapsedRealtime()) == true) finish(CapsuleVoice.Drop.Send)
+            }
+        }
         watcher = scope.launch {
             hold.state.collect { s ->
                 // 读屏没有手指可等:会话自己结束了就当按了「发出」

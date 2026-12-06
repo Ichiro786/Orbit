@@ -1,5 +1,6 @@
 package com.wangzan101.mika.voice.cascade
 
+import com.wangzan101.mika.calls.VolcRealtimeEvent
 import com.wangzan101.mika.voice.Pcm16
 import com.wangzan101.mika.voice.SpeechEvent
 import com.wangzan101.mika.voice.SpeechSession
@@ -9,6 +10,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -17,6 +19,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -53,13 +56,24 @@ class VoiceReplyCancellationTest {
         repeat(30) { sendPcm16(Pcm16.toBytes(ShortArray(320))) }
     }
 
-    private class Brain(val cleanup: CompletableDeferred<Unit>) : CascadeBrain {
+    private fun CascadeVoiceSession.startTalking() {
+        repeat(20) { sendPcm16(Pcm16.toBytes(ShortArray(320) { 16_000 })) }
+    }
+
+    private fun CascadeVoiceSession.stopTalking() {
+        repeat(30) { sendPcm16(Pcm16.toBytes(ShortArray(320))) }
+    }
+
+    private class Brain(val cleanup: CompletableDeferred<Unit>, val toolFirst: Boolean = false) : CascadeBrain {
         val started = mutableListOf<String>()
         val remembered = mutableListOf<String>()
         override suspend fun reply(userText: String, ctx: ReplyContext) {
             started += userText
             if (userText == "turn1") {
-                try { awaitCancellation() }
+                try {
+                    if (toolFirst) ctx.callTool("probe", JsonObject(emptyMap()))
+                    awaitCancellation()
+                }
                 finally { withContext(NonCancellable) { cleanup.await() } }
             }
         }
@@ -111,14 +125,23 @@ class VoiceReplyCancellationTest {
 
     @Test fun cancellingBeforeReplacementStartsKeepsTheOriginalBarrier() = runTest {
         val cleanup = CompletableDeferred<Unit>()
-        val brain = Brain(cleanup)
+        val brain = Brain(cleanup, toolFirst = true)
         val session = session(brain)
+        val calls = mutableListOf<String>()
+        backgroundScope.launch {
+            session.events.collect { if (it is VolcRealtimeEvent.FunctionCall) calls += it.callId }
+        }
         try {
             session.talk()
             runCurrent()
             // Queue a replacement, then interrupt it before its coroutine can start.
-            session.sendGreeting("Hello")
-            session.talk()
+            // The replacement is a late tool result, not the greeting: a greeting can't be talked over
+            // before it is heard (see CascadeVoiceSession.greeting), so it can't be the cancelled reply.
+            // Upstream 9fc4321f9 uses a typed reply here; Orbit's cascade session has no typed-text input.
+            session.startTalking()
+            runCurrent()
+            assertTrue(session.sendToolResult(calls.single(), JsonObject(emptyMap())))
+            session.stopTalking()
             runCurrent()
             assertEquals(listOf("turn1"), brain.started)
             assertEquals(emptyList<String>(), brain.remembered)

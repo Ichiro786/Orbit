@@ -238,7 +238,6 @@ class CallVoiceProfileStore internal constructor(
         require(Regex("[A-Za-z0-9_-]{1,100}").matches(profile.id)) { "Invalid profile ID" }
         require(profile.name.isNotBlank() && profile.name.length <= CallVoiceProfile.MAX_NAME) { "Profile names must be 1–${CallVoiceProfile.MAX_NAME} characters" }
         require(profile.endpoint.length <= CallVoiceProfile.MAX_ENDPOINT) { "The endpoint URL is too long" }
-        if (profile.protocol == CallVoiceProtocol.OPENAI_REALTIME) require(profile.endpoint == OpenAiCallProtocol.ENDPOINT) { "Invalid OpenAI endpoint URL" }
         val uri = runCatching { java.net.URI(profile.endpoint) }.getOrNull()
         require(uri != null && uri.scheme == "wss" && !uri.host.isNullOrBlank() && uri.userInfo == null) { "The endpoint must be a valid wss:// URL" }
         require(profile.model.isNotBlank() && profile.model.length <= CallVoiceProfile.MAX_MODEL && profile.model.all { it.code in 33..126 }) { "Invalid realtime model name" }

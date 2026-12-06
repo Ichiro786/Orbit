@@ -2,6 +2,7 @@ package com.wangzan101.mika.core.agent
 
 import com.wangzan101.mika.core.trace.RunTrace
 import com.wangzan101.mika.core.action.ConfirmDecision
+import com.wangzan101.mika.core.model.Author
 import com.wangzan101.mika.core.model.ChatModel
 import com.wangzan101.mika.core.model.Message
 import com.wangzan101.mika.core.model.ModelError
@@ -140,7 +141,7 @@ internal class ModelCaller(
         onText: ((String) -> Unit)? = null,
     ): Pair<ModelReply, ChatModel> {
         val r = router?.takeIf { routing } ?: return askRouted(history, specs, step, onText = onText)
-        val picked = r.pick(track.context(step, history.any { m -> m.parts.any { it is Part.Image } }))
+        val picked = r.pick(track.context(step, history.any { m -> m.parts.any { it is Part.Image } }).copy(userSpoke = userSpokeSinceReply(history)))
         if (!r.isLight(picked)) return askRouted(history, specs, step, onText = onText)
         // 轻量模型的上下文可能更小:它报超长、它那次折叠多少,都不连累主模型(压缩状态按模型分开记)
         val asked = now()
@@ -177,6 +178,12 @@ internal class ModelCaller(
         return askRouted(history, specs, step, onText = onText)
     }
 
+    /** 最后一条模型回复之后有用户自己的话(插话,见 [Author.User]);开局那句在第一条回复之前,不算。 */
+    private fun userSpokeSinceReply(history: List<Message>): Boolean {
+        val last = history.indexOfLast { it.role == Role.Assistant }
+        return last >= 0 && (last + 1 until history.size).any { history[it].author == Author.User }
+    }
+
     private fun needsMain(call: Part.ToolCall): Boolean =
         ModelRouter.mainOnly(call.name, tools.verb(call.name)) ||
             (!autonomous && ConfirmDecision.mayBeIrreversible(tools, call.name, parseArgs(call.argsJson)))
@@ -200,7 +207,10 @@ internal class ModelCaller(
         while (true) {
             val current = chain[chainIndex]
             try {
-                val result = complete(viewFor(history, current), specs, current.asPool(), retry, step, onText)
+                val result = complete(
+                    viewFor(history, current), specs, current.asPool(), retry, step, onText,
+                    hasFallback = chainIndex + 1 < chain.size,
+                )
                 lastMainUsed = result.second
                 return result
             } catch (e: ModelError) {
@@ -255,10 +265,11 @@ internal class ModelCaller(
     /**
      * 一次调用:按策略排好成员,逐个尝试;成功返回回复和实际用的模型。
      * 组里有多个候选时,同一成员最多只重试一次,把机会留给下一个;单模型保持原来的重试次数。
+     * 限流要等的时间超过 [RATE_LIMIT_FAILOVER_WAIT_BUDGET_MS] 时,后面还有成员就不等、直接换;最后一个成员看 [hasFallback](主模型链上还有没有备援,由 [askRouted] 给)。
      */
     private suspend fun complete(
         history: List<Message>, specs: List<ToolSpec>, pool: ModelPool, policy: RetryPolicy, step: Int,
-        onText: ((String) -> Unit)? = null,
+        onText: ((String) -> Unit)? = null, hasFallback: Boolean = false,
     ): Pair<ModelReply, ChatModel> {
         lastRetryWaitMs = 0
         // 单模型池不看选择条件:不必为它整份估算历史(长对话下这一步很贵)
@@ -273,6 +284,7 @@ internal class ModelCaller(
                 val reply = attemptMember(
                     viewFor(history, using), specs, using, policy, step, onText, clock,
                     maxRetries = if (candidates.size > 1) minOf(policy.maxRetries, 1) else policy.maxRetries,
+                    hasNext = index < candidates.lastIndex || hasFallback,
                 )
                 pool.noteResult(member, now() - memberBegan, null)
                 return reply to using
@@ -298,10 +310,10 @@ internal class ModelCaller(
         throw last ?: ModelError.GroupUnavailable(pool.groupName ?: "")
     }
 
-    /** 对 [using] 的一次完整尝试:压缩、发请求、同成员重试、超长再压。 */
+    /** 对 [using] 的一次完整尝试:压缩、发请求、同成员重试、超长再压。[hasNext]:它放弃之后还有组里下一个成员或链上的备援可换。 */
     private suspend fun attemptMember(
         history: List<Message>, specs: List<ToolSpec>, using: ChatModel, policy: RetryPolicy, step: Int,
-        onText: ((String) -> Unit)?, clock: AttemptClock, maxRetries: Int,
+        onText: ((String) -> Unit)?, clock: AttemptClock, maxRetries: Int, hasNext: Boolean,
     ): ModelReply {
         var retries = 0
         val overhead = TokenEstimate.of(systemPrompt) + specs.sumOf { TokenEstimate.of(it.name + it.description + it.parametersJsonSchema) }
@@ -370,12 +382,11 @@ internal class ModelCaller(
             } catch (e: ModelError) {
                 onText?.invoke("")
                 if (e is ModelError.RateLimited) {
-                    // 429：记进全局冷却窗口，别的任务/子代理也一起等；没有重试额度时立刻交给链路切换。
+                    // 429：记进全局冷却窗口，别的任务/子代理也一起等；没有重试额度、或等待超过 [RATE_LIMIT_FAILOVER_WAIT_BUDGET_MS] 而后面还有成员或备援可换时，立刻交出去切换。
                     val wait = RateLimitGovernor.reportRateLimited(using.name, e.retryAfterMs)
-                    val hasFallback = chainIndex + 1 < chain.size && chain[chainIndex] === using
-                    val withinRetryLimit = retries < policy.maxRetries &&
-                        (!hasFallback || retries < RATE_LIMIT_FAILOVER_RETRIES)
-                    val withinWaitLimit = !hasFallback || wait <= RATE_LIMIT_FAILOVER_WAIT_BUDGET_MS
+                    val withinRetryLimit = retries < maxRetries &&
+                        (!hasNext || retries < RATE_LIMIT_FAILOVER_RETRIES)
+                    val withinWaitLimit = !hasNext || wait <= RATE_LIMIT_FAILOVER_WAIT_BUDGET_MS
                     if (!withinRetryLimit || !withinWaitLimit || taskRetryWaitMs + wait > policy.taskWaitBudgetMs) throw e
                     retries += 1
                     taskRetryWaitMs += wait
@@ -408,9 +419,9 @@ internal class ModelCaller(
         const val ROLE_LIGHT = "light"
         /** 轻量模型的回复没执行,这一步改问了主模型;仍是一次模型调用,用量照记。 */
         const val ROLE_LIGHT_REJECTED = "light_rejected"
-        /** 有备援时只给当前主模型一次 429 重试机会，避免在单模型冷却里耗尽任务预算。 */
+        /** 后面还有组内成员或备援可换时，只给当前模型一次 429 重试机会，避免在单模型冷却里耗尽任务预算。 */
         private const val RATE_LIMIT_FAILOVER_RETRIES = 1
-        /** 有备援时，超过这段 Retry-After 就直接切换备援。 */
+        /** 后面还有组内成员或备援可换时，超过这段 Retry-After 就直接切换。 */
         private const val RATE_LIMIT_FAILOVER_WAIT_BUDGET_MS = 5_000L
     }
 }

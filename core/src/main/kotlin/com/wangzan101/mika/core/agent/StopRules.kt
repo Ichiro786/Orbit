@@ -103,7 +103,11 @@ internal fun userReason(e: ModelError): String = when (e) {
             "Could not reach the network proxy, or it did not forward the request, after retrying. Check that the proxy is running and that the address and port in Settings › Network proxy are correct; clear it if you do not need a proxy."
         ProxyFailure.AuthFailed -> "The network proxy rejected the username or password (HTTP 407). Check the credentials in the proxy address in Settings › Network proxy."
     }
-    is ModelError.Server -> "The model service returned an error (HTTP ${e.status}). Try again later."
+    is ModelError.Server -> {
+        val detail = safeServerDetail(e.detail)
+        if (detail != null) "The model service returned an error (HTTP ${e.status}: $detail). Try again later."
+        else "The model service returned an error (HTTP ${e.status}). Try again later."
+    }
     is ModelError.StreamCut ->
         "The model's reply was cut off when the upstream connection dropped, even after retrying. Common causes are an unstable network or a relay/gateway with too short an idle timeout (easy to hit when the model thinks for a long time). Try again later."
     is ModelError.BadResponse -> "${e.message}. Check that the Base URL and API type match."
@@ -133,6 +137,18 @@ private fun chainErrorTag(e: ModelError): String = when (e) {
     is ModelError.RateLimited -> " HTTP 429"
     is ModelError.Auth -> " " + RetryPolicy.label(e)
     else -> " ${RetryPolicy.label(e)}"
+}
+
+private fun safeServerDetail(raw: String?): String? {
+    val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (trimmed.startsWith("<!", ignoreCase = true) ||
+        trimmed.startsWith("<html", ignoreCase = true) ||
+        trimmed.startsWith("<head", ignoreCase = true) ||
+        trimmed.startsWith("<body", ignoreCase = true)
+    ) return null
+    val normalized = trimmed.replace(Regex("""\s+"""), " ")
+    val masked = com.wangzan101.mika.core.record.Redactor.text(normalized).trim()
+    return masked.takeIf { it.isNotEmpty() }?.let(::quoted)
 }
 
 /** 引在句中的服务端原话:去掉末尾一个句号(原话自带的),由引它的句子补上自己的「。」;省略号(截短的「…」、「...」)不动。 */

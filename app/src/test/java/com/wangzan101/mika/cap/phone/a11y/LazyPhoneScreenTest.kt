@@ -87,6 +87,33 @@ class LazyPhoneScreenTest {
         assertEquals(listOf("shareAudio"), calls)
     }
 
+    @Test fun imageCapabilityDoesNotConnectThePhone() {
+        var builds = 0
+        val lazy = LazyPhoneScreen(1080, 2400, listApps = { emptyList() }, canShareImage = true) {
+            builds++
+            error("checking the capability must stay lazy")
+        }
+        assertTrue(lazy.canShareImage)
+        assertEquals(0, builds)
+    }
+
+    @Test fun shareImageIsForwardedAfterLazyBuild() = runTest {
+        val calls = mutableListOf<String>()
+        val inner = Proxy.newProxyInstance(ScreenPort::class.java.classLoader, arrayOf(ScreenPort::class.java)) { _, method, _ ->
+            calls += method.name
+            if (method.name == "shareImage") ActionResult.Ok() else null
+        } as ScreenPort
+        var builds = 0
+        val lazy = LazyPhoneScreen(1080, 2400, listApps = { emptyList() }, canShareImage = true) {
+            builds++
+            inner
+        }
+
+        assertEquals(ActionResult.Ok(), lazy.shareImage("com.example.app", "/workspace/out/a.png", null))
+        assertEquals(1, builds)
+        assertEquals(listOf("shareImage"), calls)
+    }
+
     @Test fun bulkCalendarInsertUsesInjectedWriterWithoutBuildingThePhone() = runTest {
         var builds = 0
         var received: List<SystemAction.AddCalendarEvent>? = null

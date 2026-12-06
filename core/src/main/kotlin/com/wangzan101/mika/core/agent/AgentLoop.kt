@@ -556,8 +556,10 @@ class AgentLoop(
                 if (!intentAssessed) intent = assessIntent()
                 if (intent == IntentGate.Intent.Discuss) {
                     // 提议的调用尚未写进历史、也没有执行；重问一次，只给直接回答的机会。
-                    val discussion = history + ctx.notice("conversation_intent",
-                        "The user is discussing or reviewing this time. Answer this question directly, without reading or operating apps, websites or other outside content.")
+                    // 回答里也不能说成已经做了、正在做:用户以为记下了、发出了,其实什么都没发生
+                    val discussion = history + ctx.notice("conversation_intent", Feedback["conversation_intent"])
+                    // 直接回答单独计 latency；首次请求和意图判断仍算在 repliedAtMs 里。
+                    asked = now()
                     val direct = try { caller.askRouted(discussion, emptyList(), step, onText = previewFor(step)) }
                     catch (e: CancellationException) { throw e }
                     catch (e: Exception) { return StopRules.modelFailed(e) }

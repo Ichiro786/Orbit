@@ -80,8 +80,7 @@ class ExportRuntime(private val context: Context) {
                 selection = selection,
                 content = content,
             )
-            backend.render(document, presentation, source, DirectoryExportSink(staging), onProgress)
-
+            // 先复制资产再渲染：缺失、过大、读不出的警告在复制时才产生，要一并写进文档。
             val warnings = document.warnings.toMutableList()
             val sink = DirectoryExportSink(staging)
             var totalAssets = 0L
@@ -118,6 +117,9 @@ class ExportRuntime(private val context: Context) {
                     warnings += ExportWarning("asset_unreadable", asset.fileName)
                 }
             }
+
+            val rendered = document.copy(warnings = warnings.toList())
+            backend.render(rendered, presentation, source, DirectoryExportSink(staging), onProgress)
 
             val entries = ExportPackage.contentEntries(staging)
             val bytes = if (bundle) {

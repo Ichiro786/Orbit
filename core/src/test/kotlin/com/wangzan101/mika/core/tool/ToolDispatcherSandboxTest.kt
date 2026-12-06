@@ -343,6 +343,33 @@ class ToolDispatcherSandboxTest {
         assertTrue(capped["matches"]!!.jsonArray.size <= 2)
     }
 
+    @Test fun writeFileKeepsTheFileMode() = runTest {
+        val f = File(ws, "run.sh").apply { writeText("#!/bin/sh\n") }
+        java.nio.file.Files.setPosixFilePermissions(f.toPath(), java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"))
+        val tools = SandboxTools(sb, { "conv1" }, false)
+        val def = com.wangzan101.mika.core.cap.sandbox.WriteFile.def
+        val w = tools.run { w, _ -> writeFile(Args(def, buildJsonObject { put("path", "run.sh"); put("content", "#!/bin/sh\necho one\n") }), w) }.content
+        assertEquals("true", w.s("ok"))
+        assertEquals("#!/bin/sh\necho one\n", f.readText())
+        assertEquals("rwxr-xr-x", java.nio.file.attribute.PosixFilePermissions.toString(java.nio.file.Files.getPosixFilePermissions(f.toPath())))
+        assertTrue(ws.list()!!.none { it.startsWith(".mika-new-") })
+    }
+
+    @Test fun searchFilesGlobDoubleStarMatchesZeroDirectories() = runTest {
+        File(ws, "d/e").mkdirs()
+        File(ws, "d/e/x.csv").writeText("hit")
+        File(ws, "top.csv").writeText("hit")
+        File(ws, "top.txt").writeText("hit")
+        val tools = SandboxTools(sb, { "conv1" }, false)
+        val def = com.wangzan101.mika.core.cap.sandbox.SearchFiles.def
+        suspend fun search(glob: String) =
+            tools.run { w, _ -> searchFiles(Args(def, buildJsonObject { put("pattern", "hit"); put("glob", glob) }), w) }
+                .content["matches"]!!.jsonArray.map { it.jsonObject.s("file") }.sorted()
+        assertEquals(listOf("/workspace/d/e/x.csv", "/workspace/top.csv"), search("*.csv"))
+        assertEquals(listOf("/workspace/d/e/x.csv", "/workspace/top.csv"), search("**/*.csv"))
+        assertEquals(listOf("/workspace/d/e/x.csv"), search("d/**/*.csv"))
+    }
+
     @Test fun sandboxErrorsBecomeToolErrors() = runTest {
         sb.next = { throw com.wangzan101.mika.core.workspace.SandboxError("sandbox_network_isolation_unavailable", "seccomp missing") }
         val r = dispatcher().execute(call("run_command", buildJsonObject { put("command", "ls") })).content

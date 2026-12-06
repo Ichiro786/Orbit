@@ -3,6 +3,7 @@ package com.wangzan101.mika.cap.web
 import android.os.Build
 import android.util.Log
 import android.view.KeyEvent
+import android.webkit.WebSettings
 import com.wangzan101.mika.core.cap.web.cdp.CdpGeometry
 import com.wangzan101.mika.core.uistate.CdpKeys
 import com.wangzan101.mika.core.cap.web.cdp.CdpSession
@@ -305,10 +306,14 @@ class WebScreen(
         val tab = currentTab()?.takeIf { !it.crashed && borrowed(it) } ?: return withContext(Dispatchers.IO) { host.latestFramePng() }
         val bmp = viewFrame(tab) ?: return null
         return withContext(Dispatchers.IO) {
-            java.io.ByteArrayOutputStream().use { out ->
-                bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            // 压缩抛异常时也要回收位图
+            try {
+                java.io.ByteArrayOutputStream().use { out ->
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                    out.toByteArray()
+                }
+            } finally {
                 bmp.recycle()
-                out.toByteArray()
             }
         }
     }
@@ -809,7 +814,13 @@ class WebScreen(
         val pool = pool ?: throw UnsupportedOperationException(NO_POOL)
         val task = taskId!!
         return backgroundReads.withPermit {
-            val tab = withContext(Dispatchers.Main) { pool.openBackground(task, host.width, host.height) }
+            val tab = withContext(Dispatchers.Main) {
+                pool.openBackground(task, host.width, host.height).also {
+                    // 按网址读要的是这一刻的数据:主文档每次加载都先问服务器(WebTab.load),页面脚本另外拉的价格、库存
+                    // 也可能拿到没写明有效期的旧副本,数据来源就把旧价当现价写进库。临时标签读完就关,整页不走缓存只多下载一遍
+                    it.view.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                }
+            }
             fun failed(error: String) = PageText(url, "", "", emptyList(), emptyList(), false, null, netError = error)
             try {
                 tab.load(url, NAVIGATE_TIMEOUT_MS)

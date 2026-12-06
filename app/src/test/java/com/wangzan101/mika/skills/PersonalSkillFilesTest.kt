@@ -2,6 +2,8 @@ package com.wangzan101.mika.skills
 
 import com.wangzan101.mika.core.skills.PersonalSkill
 import com.wangzan101.mika.core.skills.PersonalSkills
+import com.wangzan101.mika.core.skills.SkillOutcomes
+import com.wangzan101.mika.core.skills.SkillResult
 import com.wangzan101.mika.core.skills.SkillStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -97,9 +99,66 @@ class PersonalSkillFilesTest {
         assertTrue(File(tmp.root, "skills/archive").listFiles().orEmpty().isNotEmpty())
     }
 
+    @Test fun singleRestoreBringsBackOverwrittenText() {
+        val f = files()
+        f.put(skill("my-trip", body = "旧版本"))
+        assertTrue(f.revisions("my-trip").isEmpty()) // 第一次写入没有旧版
+        f.put(skill("my-trip", body = "新版本"))
+        val revision = f.revisions("my-trip").first()
+        assertEquals("put", revision.operation)
+        assertTrue("restore put revision", f.restore(revision.id))
+        assertTrue(files().get("my-trip")!!.markdown.endsWith("旧版本"))
+    }
+
+    @Test fun restoreCanBeUndoneByRestoringAgain() {
+        val f = files()
+        f.put(skill("my-trip", body = "旧版本"))
+        f.put(skill("my-trip", body = "新版本"))
+        assertTrue("first restore", f.restore(f.revisions("my-trip").first().id))
+        assertTrue(f.get("my-trip")!!.markdown.endsWith("旧版本"))
+        // 再恢复一次:回到第一次恢复换掉的那份
+        assertTrue("second restore", f.restore(f.revisions("my-trip").first().id))
+        assertTrue(f.get("my-trip")!!.markdown.endsWith("新版本"))
+        assertTrue("third restore", f.restore(f.revisions("my-trip").first().id))
+        assertTrue(files().get("my-trip")!!.markdown.endsWith("旧版本"))
+    }
+
     @Test fun missingSkillFileStillListed() {
         files().put(skill("lao-ma-msg"))
         File(tmp.root, "skills/personal/lao-ma-msg/SKILL.md").delete()
         assertEquals("", files().get("lao-ma-msg")!!.markdown) // 技能目录据此报「坏了」
+    }
+
+    @Test fun recordingOutcomesDoesNotArchiveOrJournal() {
+        val f = files()
+        f.put(skill("my-trip", status = SkillStatus.trial))
+        val archives = File(tmp.root, "skills/archive")
+        val journal = File(tmp.root, "skills/changes.jsonl")
+        val archiveCount = archives.listFiles().orEmpty().size
+        val journalLines = journal.readLines().size
+        // 跑完任务记结果:只改 outcomes/status,不复制整份技能目录、不写改动日志
+        val got = f.update("my-trip") { SkillOutcomes.record(it, SkillResult.verified, followed = true) }!!
+        assertEquals(SkillStatus.active, got.status)
+        assertEquals(archiveCount, archives.listFiles().orEmpty().size)
+        assertEquals(journalLines, journal.readLines().size)
+        // 结果照样落盘
+        val saved = files().get("my-trip")!!
+        assertEquals(listOf("pass", "fail", "verified"), saved.outcomes)
+        assertEquals(SkillStatus.active, saved.status)
+    }
+
+    @Test fun editingMarkdownStillArchivesAndJournals() {
+        val f = files()
+        f.put(skill("my-trip", body = "旧版本"))
+        f.put(skill("my-trip", body = "新版本")) // 先造一份已有归档
+        val archives = File(tmp.root, "skills/archive")
+        val journal = File(tmp.root, "skills/changes.jsonl")
+        val archiveCount = archives.listFiles().orEmpty().size
+        val journalLines = journal.readLines().size
+        // 改了技能内容:照旧归档旧版、写一行改动日志
+        f.update("my-trip") { it.copy(markdown = it.markdown + "\n补充") }
+        assertEquals(archiveCount + 1, archives.listFiles().orEmpty().size)
+        assertEquals(journalLines + 1, journal.readLines().size)
+        assertTrue(files().get("my-trip")!!.markdown.endsWith("补充"))
     }
 }

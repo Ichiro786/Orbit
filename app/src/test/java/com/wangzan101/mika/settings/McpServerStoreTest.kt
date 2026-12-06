@@ -321,6 +321,34 @@ class McpServerStoreTest {
         assertTrue(s.add(McpServerConfig(name = "bad", url = "", transport = "stdio", command = "a\nb")).isFailure)
     }
 
+    @Test fun timeoutRangeFollowsTransport() {
+        val s = store()
+        fun remote(timeoutSec: Int, transport: String = "streamable-http") =
+            McpServerConfig(name = "r", url = "https://example.com/mcp", transport = transport, timeoutSec = timeoutSec)
+        val local = McpServerConfig(name = "l", url = "", transport = "stdio", command = "python3 /root/server.py")
+        assertEquals(null, s.validate(remote(600)))
+        assertNotNull("http 900 s", s.validate(remote(900)))
+        assertNotNull("http-sse 900 s", s.validate(remote(900, transport = "http-sse")))
+        assertNotNull("http 0 s", s.validate(remote(0)))
+        assertEquals(null, s.validate(local.copy(timeoutSec = 3600)))
+        assertNotNull("stdio 3601 s", s.validate(local.copy(timeoutSec = 3601)))
+        assertTrue(s.add(remote(900)).isFailure)
+        assertTrue(s.servers.value.isEmpty())
+    }
+
+    @Test fun storedConfigWithOutOfRangeTimeoutStillLoads() = runBlocking {
+        val id = "old-timeout"
+        File(tmp.root, "mcp-servers.json").writeText("""[{"id":"$id","name":"Old","url":"https://old.example/mcp","timeoutSec":900}]""")
+        val s = store()
+        val config = s.servers.value.single()
+        assertEquals(900, config.timeoutSec)
+        // 旧配置照常读出、可以停用;测试连接按校验规则报错,不发请求
+        s.setEnabled(id, false)
+        assertEquals(false, s.servers.value.single().enabled)
+        val tested = s.test(config)
+        assertTrue(tested.exceptionOrNull()?.message.orEmpty(), tested.exceptionOrNull()?.message.orEmpty().contains("1..600"))
+    }
+
     @Test fun oauthTokensAreEncryptedAndSurviveRestart() {
         val s = store()
         val added = s.add("oauth", "https://oauth.example/mcp").getOrThrow()

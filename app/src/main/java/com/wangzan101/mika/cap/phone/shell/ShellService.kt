@@ -402,6 +402,26 @@ class ShellService(
         null
     }
 
+    override fun findTaskForPackage(packageName: String, userId: Int, displayId: Int): IntArray? = try {
+        val user = TASK_INFO.getField("userId")
+        val display = TASK_INFO.getField("displayId")
+        val appUser = userId.takeIf { it >= 0 } ?: myUser
+        val current = allTasks().asSequence()
+            .filter { user.getInt(it) == appUser && packageName in packagesOf(it) }
+            .minByOrNull {
+                when (display.getInt(it)) {
+                    displayId -> 0
+                    Display.DEFAULT_DISPLAY -> 1
+                    else -> 2
+                }
+            }
+        if (current == null) intArrayOf()
+        else intArrayOf(TASK_INFO.getField("taskId").getInt(current), display.getInt(current))
+    } catch (e: Exception) {
+        Log.w(TAG, "findTaskForPackage failed", e)
+        null
+    }
+
     override fun topTaskId(displayId: Int): Int = try {
         tasksOn(displayId).firstOrNull()?.let { TASK_INFO.getField("taskId").getInt(it) } ?: -1
     } catch (t: Throwable) {
@@ -432,10 +452,11 @@ class ShellService(
     }
 
     /**
-     * 任务结束时留在主屏后面的任务:任务编号 → 键([AppsAfterTask.keyOf])。下次 Mika 打开同一份 App 时把它挪回来([resumeKept])。
+     * 任务结束时留在主屏后面的任务:任务编号 → 键([AppsAfterTask.keyOf])和记下的时刻。下次 Mika 打开同一份 App 时把它挪回来([resumeKept])。
+     * 之后用户自己把它拉到过前台的就是用户的了,不再挪、不再关([KeptTask.userTookOver])。
      * 只在内存里:助手重启后不认得,打开时照常走启动入口(系统多半也会把这个后台任务拉过来)。
      */
-    internal val kept = HashMap<Int, String>()
+    internal val kept = HashMap<Int, KeptTask>()
 
     /**
      * 任务结束:按 [AppsAfterTask] 定下这块屏上每个任务的去留,留下的挪到主屏最后面,再释放这块屏(屏带着
