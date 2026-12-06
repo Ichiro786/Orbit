@@ -42,7 +42,10 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.wangzan101.mika.ui.theme.BarSmoke
+import com.wangzan101.mika.ui.theme.DeepSmoke
 import com.wangzan101.mika.ui.theme.MikaColors
 import com.wangzan101.mika.ui.theme.MikaShapes
 import com.wangzan101.mika.ui.theme.MikaSize
@@ -203,15 +206,18 @@ fun GlassBar(
     shape: Shape = MikaShapes.Pill,
     tint: Float? = null,
     frosted: Boolean = false,
+    /** Frosted only: in dark mode, the darker smoke of the tab bar, a step below the composer. */
+    deep: Boolean = false,
+    contentPadding: Dp = MikaSpace.S8,
     content: @Composable RowScope.() -> Unit,
 ) {
     val c = MikaTheme.colors
-    val surface = if (frosted) frostSurface(c, backdrop, shape) else
+    val surface = if (frosted) frostSurface(c, backdrop, shape, deep) else
         Modifier.background(glassFill(c, backdrop, tint)).border(0.5.dp, c.glassEdge, shape)
     GlassShell(modifier, backdrop, shape, if (frosted && backdrop != null) FrostBlur else GlassBlur) {
         Row(
             Modifier.fillMaxWidth().then(surface)
-                .heightIn(min = MikaSize.Composer).padding(MikaSpace.S8),
+                .heightIn(min = MikaSize.Composer).padding(contentPadding),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(MikaSpace.S4),
             content = content,
@@ -259,19 +265,20 @@ fun FrostedDisc(modifier: Modifier = Modifier, backdrop: GlassBackdrop? = null, 
 }
 
 /**
- * Frosted glass (Material 3 Expressive): a light, milky veil over a heavy live blur with a top-lit rim,
- * not the dark smoke of menus. Over the AMOLED black page the veil lifts the bar into a soft grey so it
- * reads as glass; over content it lets colour glow through. Without blur it falls back to a solid surface.
+ * Frosted glass for the floating bars. In dark mode it is a dark smoke close to the page, flat and with one faint
+ * even hairline, so the composer and the tab bar read as dark capsules floating over the page rather than lit
+ * grey slabs ([deep] is the tab bar, one step darker than the composer). Light mode keeps a milky veil with a
+ * top-lit rim. Without blur both fall back to a solid surface.
  */
-private fun frostSurface(c: MikaColors, backdrop: GlassBackdrop?, shape: Shape): Modifier {
-    val rim = Brush.verticalGradient(
-        if (c.isDark) listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.06f))
-        else listOf(Color.White.copy(alpha = 0.95f), Color.Black.copy(alpha = 0.06f)),
-    )
+private fun frostSurface(c: MikaColors, backdrop: GlassBackdrop?, shape: Shape, deep: Boolean = false): Modifier {
+    if (c.isDark) {
+        val smoke = if (deep) DeepSmoke else BarSmoke
+        val fill = smoke.copy(alpha = if (backdrop != null) 0.9f else 0.97f)
+        val edge = Color.White.copy(alpha = if (deep) 0.11f else 0.09f)
+        return Modifier.background(fill).border(1.dp, edge, shape)
+    }
+    val rim = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.95f), Color.Black.copy(alpha = 0.06f)))
     val fill = if (backdrop == null) Modifier.background(c.surface.copy(alpha = 0.96f))
-    else if (c.isDark) Modifier.background(c.glass.copy(alpha = 0.42f)).background(
-        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.07f))),
-    )
     else Modifier.background(Color.White.copy(alpha = 0.58f))
     return fill.border(0.75.dp, rim, shape)
 }

@@ -236,3 +236,9 @@ val MikaColors.mediaScrim: Color get() = Color.Black
 val MikaColors.onMedia: Color get() = Color.White
 /** The end-call button: the universal hang-up red, the same in light and dark. */
 val MikaColors.hangUp: Color get() = Color(0xFFFF3B30)
+
+/** Dark mode: the floating composer's smoke, just above the black page. */
+internal val BarSmoke = Color(0xFF201F1E)
+
+/** Dark mode: the floating tab bar's smoke, one step darker than the composer's. */
+internal val DeepSmoke = Color(0xFF151515)

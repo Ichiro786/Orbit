@@ -45,7 +45,8 @@ internal fun chatItemKeys(
  * Which status rows one exchange shows. The list in ChatScreen and the row model above both ask this, so they
  * cannot disagree, and at most one of them says "still going" at a time:
  * - [work]: the working block (spinner, what it is doing, timer) while the task runs, or the finished line after it.
- * - [thinking]: the plain "Thinking" line, only before anything else exists (no step, no text, not operating the phone).
+ * - [thinking]: the dots pill alone, holding the answer's place before anything else exists (no step, no text, not
+ *   operating the phone).
  * - [typing]: the three dots under a reply that is still streaming.
  */
 internal data class StatusRows(val work: Boolean, val thinking: Boolean, val typing: Boolean)

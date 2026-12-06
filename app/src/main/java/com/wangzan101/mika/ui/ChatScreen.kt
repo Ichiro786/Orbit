@@ -1,8 +1,6 @@
 package com.wangzan101.mika.ui
 
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import com.wangzan101.mika.cap.sandbox.AttachmentFailure
 import com.wangzan101.mika.cap.sandbox.AttachmentFailureReason
 import com.wangzan101.mika.chat.ChecklistSource
@@ -105,6 +103,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -131,7 +130,6 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.offset
 import androidx.compose.foundation.layout.offset
@@ -188,6 +186,16 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalTime
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Stable
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.Density
+import kotlin.math.roundToInt
 import kotlin.math.PI
 import kotlin.math.sin
 import com.wangzan101.mika.ui.theme.rememberMikaPhase
@@ -201,8 +209,6 @@ import com.wangzan101.mika.ui.theme.MikaSpace
 import com.wangzan101.mika.ui.theme.MikaRadius
 import com.wangzan101.mika.ui.theme.indicator
 import com.wangzan101.mika.ui.theme.indicatorSurface
-import com.wangzan101.mika.ui.theme.shimmerBase
-import com.wangzan101.mika.ui.theme.shimmerShine
 import com.wangzan101.mika.ui.theme.attentionInk
 import com.wangzan101.mika.ui.theme.errorInk
 import com.wangzan101.mika.ui.components.HoldToAllowButton
@@ -496,7 +502,12 @@ fun ChatScreen(
             // Orbit's finished reply in an exchange (key "r<index>") takes a reaction
             val reactable = m.key.takeIf { m.from == QuoteMessage.From.Mika && it.startsWith("r") }?.drop(1)?.toIntOrNull()
                 ?.let(ui.exchanges::getOrNull)?.takeIf { it.status is ExchangeStatus.Done && it.runId != null }
+            // A finished task's run: how it went and its report (with what it cost), from the menu, not the page.
+            val run = reactable?.takeIf { it.steps.isNotEmpty() }?.runId
             MessageActions(
+                openProcess = run?.let { id -> { closeMenu { openRun(id) } } },
+                openReport = run?.let { id -> { closeMenu { openReport(id) } } },
+                reportNote = run?.let { id -> ConversationTokens.turn(runMetrics[id])?.let(ChatTokensCopy::amount) },
                 copy = { closeMenu { copyMessage(context, m.text) } },
                 quote = { closeMenu { vm.quote(m.from, m.text) } },
                 select = {
@@ -581,8 +592,11 @@ fun ChatScreen(
     }
     val streaming = !last?.draft.isNullOrEmpty()
     val settleRows = !reduceMotion && !streaming && settledConversation == ui.conversationId
+    // A plain message just sent flies from the composer into its bubble (see [SendGhost]).
+    val flight = remember { SendFlight() }
+    val typed = remember { TypedText() }
     PageBackground {
-        CompositionLocalProvider(LocalMessageMenu provides menuHost, LocalSettleRows provides settleRows) {
+        CompositionLocalProvider(LocalMessageMenu provides menuHost, LocalSettleRows provides settleRows, LocalSendFlight provides flight) {
             LazyColumn(
                 Modifier.fillMaxSize().behindMenu(menuOpen) { lift.value }.voiceDim(voiceHolding, reduceMotion).glassSource(backdrop),
                 state = listState,
@@ -694,18 +708,37 @@ fun ChatScreen(
                 subtitleColor = subColor,
                 background = Color.Transparent,
             )
-            // The phone-control helper dropped after it had been set up: say so plainly with one tap to reconnect,
-            // instead of tasks quietly failing with "phone unavailable".
+            // The phone-control helper dropped after it had been set up: one short notice with one tap to reconnect,
+            // shown once per drop and gone after a few seconds (a tap on it closes it sooner). Nothing stays on the
+            // page: a task that needs apps still says so where it waits, and the sidebar keeps its status line.
             // Only after it has stayed down a moment: the helper reconnects by itself at launch, and that must not flash.
-            val dropSettled by produceState(false, helperDropped != null) {
-                value = false
-                if (helperDropped != null) { delay(HELPER_DROP_GRACE_MS); value = true }
+            var dropNoticed by rememberSaveable { mutableStateOf(false) }
+            var dropShowing by remember { mutableStateOf(false) }
+            val dropped = helperDropped != null
+            LaunchedEffect(dropped) {
+                if (!dropped) {
+                    dropNoticed = false
+                    dropShowing = false
+                    return@LaunchedEffect
+                }
+                if (dropNoticed) return@LaunchedEffect
+                delay(HELPER_DROP_GRACE_MS)
+                dropNoticed = true
+                dropShowing = true
+            }
+            // Stays while a reconnect it started is under way, then leaves on its own.
+            val reconnecting = helperDropped == BuiltinShellStatus.Connecting
+            LaunchedEffect(dropShowing, reconnecting) {
+                if (dropShowing && !reconnecting) {
+                    delay(HELPER_NOTICE_MS)
+                    dropShowing = false
+                }
             }
             AnimatedVisibility(
-                helperDropped != null && dropSettled, enter = MikaTheme.motion.enter(TransformOrigin(0.5f, 0f)),
+                dropShowing && dropped, enter = MikaTheme.motion.enter(TransformOrigin(0.5f, 0f)),
                 exit = MikaTheme.motion.exit(TransformOrigin(0.5f, 0f)),
             ) {
-                helperDropped?.let { HelperDropBanner(it, onReconnectHelper, openPhoneSetup) }
+                helperDropped?.let { HelperDropNotice(it, onReconnectHelper, openPhoneSetup, onDismiss = { dropShowing = false }) }
             }
         }
 
@@ -744,7 +777,15 @@ fun ChatScreen(
             onText = vm::input,
             mode = ui.composer,
             hasHistory = ui.exchanges.isNotEmpty(),
-            onSend = { vm.send(input, check) },
+            onSend = {
+                // Only a plain new message flies: no attachment, quote or running task to hand it to.
+                val plain = !reduceMotion && ui.composer == ComposerMode.Idle && ui.attachments.isEmpty() && ui.quote == null
+                val words = input.trim()
+                val next = "u${ui.exchanges.size}"
+                val from = typed.rect()
+                if (vm.send(input, check) && plain && words.isNotEmpty() && from != null) flight.start(next, words, from, density)
+            },
+            typed = typed,
             onStop = vm::cancel,
             followUpMode = ui.followUpMode,
             queued = ui.queued,
@@ -784,6 +825,8 @@ fun ChatScreen(
             editorial = true,
             editRequest = editRequest,
         )
+        // Over the composer, so the message lifts off from where it was typed.
+        if (!reduceMotion) SendGhost(flight)
 
         // 小画面每一帧都在变:帧、网页标记和小窗输入在 PipFeed 里收集,整个对话页不跟着重组
         PipFeed(frames, webOpen, pipInput, ui.pip) { frame, webContent, pipInputLive ->
@@ -851,6 +894,7 @@ fun ChatScreen(
                 onBranch = a.branch, onBranchRetry = a.branchRetry, onEdit = a.edit, onWithdraw = a.withdraw,
                 onShare = a.share, onReact = a.react, reaction = a.reaction,
                 onSaveTask = a.saveTask, onSaveChecklist = a.saveChecklist,
+                onOpenProcess = a.openProcess, onOpenReport = a.openReport, reportNote = a.reportNote,
             )
         }
     }
@@ -1094,6 +1138,116 @@ private fun LazyListScope.chatItem(reduceMotion: Boolean, key: String, content: 
     }
 }
 
+/** Where the composer's typed words sit on screen (root coordinates), for the send flight to start from. */
+internal class TypedText {
+    var field: androidx.compose.ui.geometry.Rect? = null
+    var width = 0f
+    var height = 0f
+
+    fun rect(): androidx.compose.ui.geometry.Rect? = field?.takeIf { width > 0f }?.let {
+        androidx.compose.ui.geometry.Rect(it.left, it.top, it.left + width, it.top + maxOf(height, 1f))
+    }
+}
+
+/**
+ * A message on its way from the composer to its bubble: the bubble's row [key], the [text], where it starts
+ * ([from], the typed words with the bubble's padding around them) and where the bubble is laid out ([to],
+ * which moves while the list scrolls to it). Everything is in root coordinates.
+ */
+@Stable
+private class SendFlight {
+    var key by mutableStateOf<String?>(null)
+    var text by mutableStateOf("")
+    var from by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
+    var to by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
+
+    fun start(key: String, text: String, typed: androidx.compose.ui.geometry.Rect, density: Density) {
+        val padX = with(density) { MikaSpace.S16.toPx() }
+        val padY = with(density) { MikaSpace.S12.toPx() }
+        this.to = null
+        this.text = text
+        this.from = androidx.compose.ui.geometry.Rect(typed.left - padX, typed.top - padY, typed.right + padX, typed.bottom + padY)
+        this.key = key
+    }
+
+    fun clear() {
+        key = null
+        from = null
+        to = null
+    }
+}
+
+private val LocalSendFlight = compositionLocalOf<SendFlight?> { null }
+
+/**
+ * The send flight, as on Duet: the words lift off from where they were typed and travel into their bubble,
+ * its right edge leading, on a critically damped spring of about 350ms with no overshoot. The bubble's fill
+ * comes up in the first third and the copy goes from 85% to full opacity. The real bubble stays hidden until
+ * the copy lands, then takes over in the same frame. If the bubble never lays out (the send turned into
+ * something else), the flight is dropped.
+ */
+@Composable
+private fun BoxScope.SendGhost(f: SendFlight) {
+    val key = f.key ?: return
+    val motion = MikaTheme.motion
+    val density = LocalDensity.current
+    val tone = MikaTheme.userBubble
+    val ink = MikaTheme.colors.ink
+    val progress = remember(key) { Animatable(0f) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(key) {
+        val landed = withTimeoutOrNull(SendLandingWait) { snapshotFlow { f.to }.first { it != null } }
+        if (landed != null) progress.animateTo(1f, motion.snappy())
+        if (f.key == key) f.clear()
+    }
+    // The words wrap as they will in the bubble from the start, so they never re-flow mid-flight.
+    val wrap by remember(key) { derivedStateOf { f.to?.width ?: f.from?.width ?: 0f } }
+    val padX = with(density) { MikaSpace.S16.toPx() }
+    val fill = { (progress.value / 0.35f).coerceIn(0f, 1f) }
+    Box(Modifier.matchParentSize().onGloballyPositioned { origin = it.positionInRoot() }) {
+        Box(
+            Modifier
+                .layout { measurable, _ ->
+                    val from = f.from ?: return@layout layout(0, 0) {}
+                    val to = f.to ?: from
+                    val t = progress.value
+                    val right = mix(from.right, to.right, t)
+                    val top = mix(from.top, to.top, t)
+                    val width = mix(from.width, to.width, t).roundToInt().coerceAtLeast(1)
+                    val height = mix(from.height, to.height, t).roundToInt().coerceAtLeast(1)
+                    val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(width, height))
+                    layout(width, height) {
+                        placeable.place((right - width - origin.x).roundToInt(), (top - origin.y).roundToInt())
+                    }
+                }
+                .graphicsLayer { alpha = 0.85f + 0.15f * progress.value }
+                .drawBehind { drawRoundedBubble(tone.bg.copy(alpha = tone.bg.alpha * fill())) }
+                .clip(MikaShapes.UserBubble),
+        ) {
+            BasicText(
+                f.text,
+                Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
+                    .padding(horizontal = MikaSpace.S16, vertical = MikaSpace.S12)
+                    .requiredWidth(with(density) { (wrap - 2 * padX).coerceAtLeast(1f).toDp() }),
+                style = BubbleText,
+                color = { androidx.compose.ui.graphics.lerp(ink, tone.fg, fill()) },
+                maxLines = 6,
+            )
+        }
+    }
+}
+
+/** The user bubble's own shape, filled with [color] (drawn, so the fill can fade without recomposing). */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRoundedBubble(color: Color) {
+    val outline = MikaShapes.UserBubble.createOutline(size, layoutDirection, this)
+    drawOutline(outline, color)
+}
+
+private fun mix(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+/** How long a sent message's bubble may take to lay out before its flight is dropped. */
+private const val SendLandingWait = 1_000L
+
 private fun LazyListScope.exchange(
     index: Int, ex: Exchange, conversationId: String?, stage: Takeover.Stage, vm: ChatViewModel, reduceMotion: Boolean, backgroundNote: Boolean,
     openRun: (String) -> Unit, loadSource: suspend (String) -> EvidenceSource?, openSource: (String?, String?) -> Unit,
@@ -1126,7 +1280,7 @@ private fun LazyListScope.exchange(
     // (see [statusRows]; the row model in ChatRows asks the same function).
     val rows = statusRows(ex, backgroundNote)
     if (rows.work) chatItem(reduceMotion, "s$index") {
-        if (active) WorkBlock(ex, vm, backgroundNote, openRun) else DoneLine(ex, reduceMotion, openRun, tokens, openReport)
+        if (active) WorkBlock(ex, vm, backgroundNote, openRun) else DoneLine(ex, reduceMotion)
     }
     // 任务进行中插的话:用户的原话,下面一行小字说它的去向。
     // 插话之前已经说完的回复照常显示;插话打断的那段留在原处(淡色、标「被你的新消息打断」);接着才是插话。
@@ -1154,8 +1308,8 @@ private fun LazyListScope.exchange(
     if (draftText != null) chatItem(reduceMotion, "d$index") { DraftText(draftText, ex.waitingForModel, reduceMotion) }
     // While the answer is still streaming in, three dots under it say more is coming.
     if (rows.typing) chatItem(reduceMotion, "t$index") { TypingBubble(reduceMotion) }
-    // Thinking, with nothing to show yet: a shimmering "Thinking" line holds the answer's place.
-    if (rows.thinking) chatItem(reduceMotion, "th$index") { ThinkingLine(reduceMotion) }
+    // Nothing to show yet: the same dots pill holds the answer's place, as in Claude Duet.
+    if (rows.thinking) chatItem(reduceMotion, "th$index") { TypingBubble(reduceMotion, thinking = true) }
     waiting.forEach(::steer)
     chatItem(reduceMotion, "r$index") {
         JumpHighlight(highlightKey == "r$index", reduceMotion) {
@@ -1231,10 +1385,15 @@ internal fun UserBubble(text: String, conversationId: String?, note: String? = n
                 // Your messages sit on the Material You primary container (or a tone of the accent before Android 12).
                 val tone = MikaTheme.userBubble
                 val bubble = tone.bg
+                // Just sent: hidden while its copy flies in from the composer, and telling the copy where to land.
+                val flight = LocalSendFlight.current
+                val landing = if (flight == null || key.isEmpty()) Modifier else Modifier
+                    .onGloballyPositioned { if (flight.key == key) flight.to = it.boundsInRoot() }
+                    .graphicsLayer { alpha = if (flight.key == key) 0f else 1f }
                 CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(tone.fg, tone.fg.copy(alpha = 0.25f))) {
                     MessageArea(
                         key, QuoteMessage.From.You, words, "selectable-user",
-                        Modifier.widthIn(max = max).background(bubble, MikaShapes.UserBubble),
+                        landing.widthIn(max = max).background(bubble, MikaShapes.UserBubble),
                         lifted = { LiftedMessage(MikaShapes.UserBubble, bubble) { UserBubbleText(words) } },
                     ) { UserBubbleText(words) }
                 }
@@ -1261,71 +1420,49 @@ private fun LiftedMessage(shape: Shape, color: Color, content: @Composable () ->
 /** 对话页里截图缩略图的宽。 */
 private val ChatThumbWidth = 110.dp
 
-/** 正在生成的回答:和完成后的回答一样放在淡灰底上。 */
+/**
+ * The reply-coming pill, measured from Claude Duet: a pill in the answer bubble's own fill and edge, sitting where
+ * the answer will start, with three small dots. One dot at a time rises and brightens, left to right, then all three
+ * rest before the wave goes again. It holds the answer's place before the first words ([thinking]) and stays under a
+ * reply that is still streaming. With reduced motion the dots hold still.
+ */
 @Composable
-internal fun TypingBubble(reduceMotion: Boolean) {
+internal fun TypingBubble(reduceMotion: Boolean, thinking: Boolean = false) {
     val c = MikaTheme.colors
-    val label = stringResource(R.string.chat_working)
+    val label = stringResource(if (thinking) R.string.orbit_call_thinking else R.string.chat_working)
     // One phase for all three dots, read only in their layers, so the wave never recomposes.
     val phase = if (reduceMotion) null else rememberMikaPhase(label = "typing")
+    // It grows in from where the answer will start, so the answer seems to take over from it.
+    val appear = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(Unit) { appear.animateTo(1f, MikaMotion.specs(reduceMotion).pop()) }
     val dot = c.indicator
     Row(
         Modifier.padding(top = 2.dp, bottom = MikaSpace.S12)
-            .background(c.indicatorSurface, MikaShapes.Pill)
-            .padding(horizontal = MikaSpace.S16, vertical = MikaSpace.S16)
+            .graphicsLayer {
+                val a = appear.value
+                alpha = a.coerceIn(0f, 1f)
+                scaleX = 0.8f + 0.2f * a
+                scaleY = 0.8f + 0.2f * a
+                transformOrigin = TransformOrigin(0f, 0.5f)
+            }
+            .height(MikaSize.TypingPill)
+            .background(c.answer, MikaShapes.Pill)
+            .border(0.75.dp, c.edge, MikaShapes.Pill)
+            .padding(horizontal = MikaSpace.S16)
             .semantics { contentDescription = label }
             .testTag("typing-indicator"),
-        horizontalArrangement = Arrangement.spacedBy(MikaSpace.S8),
+        horizontalArrangement = Arrangement.spacedBy(MikaSize.TypingDotGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         repeat(3) { i ->
             Box(
-                Modifier.size(8.dp).graphicsLayer {
+                Modifier.size(MikaSize.TypingDot).graphicsLayer {
                     val lift = phase?.let { typingLift(it.value, i) } ?: 0f
-                    translationY = -lift * 4.dp.toPx()
-                    alpha = 0.6f + 0.4f * lift
+                    translationY = -lift * MikaSize.TypingLift.toPx()
+                    alpha = 0.45f + 0.5f * lift
                 }.background(dot, CircleShape),
             )
         }
-    }
-}
-
-/**
- * The default "thinking" state: a small orbit mark (a faint ring with a dot circling it) and the word
- * "Thinking" with a light sweeping across it. With reduced motion both hold still.
- */
-@Composable
-internal fun ThinkingLine(reduceMotion: Boolean) {
-    val c = MikaTheme.colors
-    val label = stringResource(R.string.orbit_call_thinking)
-    val t = if (reduceMotion) null else rememberMikaPhase(label = "thinking")
-    val base = c.shimmerBase
-    val shine = c.shimmerShine
-    Row(
-        Modifier.padding(start = MikaSpace.S4, top = MikaSpace.S4, bottom = MikaSpace.S16)
-            .semantics { contentDescription = label }
-            .testTag("thinking-indicator"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(MikaSpace.S12),
-    ) {
-        androidx.compose.foundation.Canvas(Modifier.size(MikaSize.TileIcon)) {
-            val r = size.minDimension / 2f - 2.dp.toPx()
-            drawCircle(base.copy(alpha = 0.45f), r, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
-            val a = 2f * PI.toFloat() * (t?.value ?: 0.125f)
-            drawCircle(shine, 2.6.dp.toPx(), Offset(center.x + r * kotlin.math.cos(a), center.y + r * sin(a)))
-        }
-        val p = t?.value ?: 0.5f
-        val sweep = 240f
-        val x = -sweep + p * (sweep * 3f)
-        Text(
-            label,
-            style = MikaType.Body.copy(
-                brush = if (t == null) androidx.compose.ui.graphics.SolidColor(base) else Brush.linearGradient(
-                    0f to base, 0.5f to shine, 1f to base,
-                    start = Offset(x, 0f), end = Offset(x + sweep, 0f),
-                ),
-            ),
-        )
     }
 }
 
@@ -1538,48 +1675,26 @@ internal fun Spinner(modifier: Modifier, spinning: Boolean, track: Color, head: 
 }
 
 /**
- * 结束后过程收成一行:「做了 N 步 · 用时 · 1.2 万 Token」(点了在下面展开步骤)和「查看过程」(进时间线)。
- * 没做步骤的(只聊了几句)只写 token;[tokens] 为 null(还没读到小结、服务商没报用量)时不写。
+ * After a task ends its work folds into one quiet line, "N steps · time", which opens the steps below it.
+ * A reply with no steps (just a few words of chat) gets no line at all.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DoneLine(ex: Exchange, reduceMotion: Boolean, openRun: (String) -> Unit, tokens: Long? = null, openReport: (String) -> Unit = {}) {
-    val tokenText = tokens?.let(ChatTokensCopy::amount)
+private fun DoneLine(ex: Exchange, reduceMotion: Boolean) {
+    // A finished task shows only a quiet "✓ steps" line that opens its steps; a plain reply shows nothing here.
+    // The token count, "See how it went" and the task report are in the reply's long-press menu.
+    if (ex.steps.isEmpty()) return
     val c = MikaTheme.colors
     var open by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(bottom = MikaSpace.S8)) {
-        // Wraps on narrow screens: summary, "View process" and "Task report" may not fit on one line
-        FlowRow(
-            Modifier.heightIn(min = 28.dp),
-            horizontalArrangement = Arrangement.spacedBy(MikaSpace.S8),
-        ) {
-            if (ex.status is ExchangeStatus.Done) Icon(MikaIcons.Check, null, Modifier.align(Alignment.CenterVertically).size(MikaSize.SmallIcon), tint = c.ink3)
-            if (ex.steps.isNotEmpty()) {
-                Text(
-                    stepsSummary(ex) + tokenText?.let { " · $it" }.orEmpty(),
-                    Modifier.align(Alignment.CenterVertically)
-                        .clickable(onClickLabel = if (open) stringResource(R.string.chat_collapse_steps) else stringResource(R.string.chat_expand_steps)) { open = !open },
-                    style = DoneText, color = c.ink3,
-                )
-            } else if (tokenText != null) {
-                Text(tokenText, Modifier.align(Alignment.CenterVertically), style = DoneText, color = c.ink3)
-            }
-            ex.runId?.let { id ->
-                Text(
-                    // 灰色斜体加下划线:和回答融在一起,又看得出能点
-                    stringResource(R.string.chat_view_process), Modifier.clip(MikaShapes.Pill).clickable(role = Role.Button) { openRun(id) }.padding(horizontal = MikaSpace.S4, vertical = MikaSpace.S4),
-                    style = DoneText.copy(fontStyle = FontStyle.Italic, textDecoration = TextDecoration.Underline), color = c.ink3,
-                )
-                // The task report: a summary of the run with its replay (same quiet link style)
-                Text(
-                    stringResource(R.string.report_title),
-                    Modifier.clip(MikaShapes.Pill).clickable(role = Role.Button) { openReport(id) }.padding(horizontal = MikaSpace.S4, vertical = MikaSpace.S4)
-                        .testTag("done-open-report"),
-                    style = DoneText.copy(fontStyle = FontStyle.Italic, textDecoration = TextDecoration.Underline), color = c.ink3,
-                )
-            }
+        Row(Modifier.heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MikaSpace.S8)) {
+            if (ex.status is ExchangeStatus.Done) Icon(MikaIcons.Check, null, Modifier.size(MikaSize.SmallIcon), tint = c.ink3)
+            Text(
+                stepsSummary(ex),
+                Modifier.clickable(onClickLabel = if (open) stringResource(R.string.chat_collapse_steps) else stringResource(R.string.chat_expand_steps)) { open = !open },
+                style = DoneText, color = c.ink3,
+            )
         }
-        Reveal(open && ex.steps.isNotEmpty(), reduceMotion) {
+        Reveal(open, reduceMotion) {
             LivePlanSteps(remember(ex) { LivePlans.from(ex) }, Modifier.padding(top = MikaSpace.S8))
         }
     }
@@ -1935,6 +2050,8 @@ internal fun Composer(
     hasHistory: Boolean,
     onSend: () -> Unit,
     onStop: () -> Unit,
+    /** Where the typed words sit on screen, kept up to date for the send flight; null when nothing needs it. */
+    typed: TypedText? = null,
     /** 任务进行中补充消息交给谁;只影响下次发送。 */
     followUpMode: FollowUpMode = FollowUpMode.Steer,
     /** 这个对话明确排队、还没开始的下一件。 */
@@ -2118,6 +2235,7 @@ internal fun Composer(
                         shownValue,
                         { v -> fieldValue = v; if (v.text != text) onText(v.text) },
                         Modifier.fillMaxWidth().testTag("composer-field").focusRequester(field)
+                            .then(if (typed != null) Modifier.onGloballyPositioned { typed.field = it.boundsInRoot() } else Modifier)
                             .alpha(if (converting) 0f else 1f)
                             .onFocusChanged {
                                 fieldFocused = it.isFocused
@@ -2127,7 +2245,13 @@ internal fun Composer(
                         cursorBrush = SolidColor(c.accent),
                         // Four lines at most; longer text scrolls inside the field instead of growing the bar.
                         maxLines = 4,
-                        onTextLayout = { fieldLines = it.lineCount },
+                        onTextLayout = { layout ->
+                            fieldLines = layout.lineCount
+                            typed?.let { t ->
+                                t.width = (0 until layout.lineCount).maxOfOrNull(layout::getLineRight) ?: 0f
+                                t.height = layout.size.height.toFloat()
+                            }
+                        },
                         keyboardOptions = if (sendFromIme) KeyboardOptions(imeAction = ImeAction.Send) else KeyboardOptions.Default,
                         keyboardActions = if (sendFromIme) KeyboardActions(onSend = {
                             if (AttachTray.canSend(text, attachments, importing)) onSend()
@@ -2236,16 +2360,18 @@ internal const val AnswerBubbleWidth = 0.85f
 internal fun answerBubbleMaxWidth(rowWidth: Int): Int = (rowWidth * AnswerBubbleWidth).toInt()
 
 /**
- * Phone control dropped (the wireless-debugging helper stopped or lost its connection). One line says what
- * happened and one button fixes it: Reconnect when a retry can do it, Turn on when wireless debugging is off,
- * otherwise Fix (phone setup). While it reconnects, a ring turns in place of the button.
+ * Phone control dropped (the wireless-debugging helper stopped or lost its connection): a short, toast-like notice
+ * that says so and offers the one fix: Reconnect when a retry can do it, Turn on when wireless debugging is off,
+ * otherwise Fix (phone setup). While it reconnects, a ring turns in place of the button. The longer explanation is
+ * read out by TalkBack. A tap anywhere else on it closes it.
  */
 @Composable
-private fun HelperDropBanner(status: BuiltinShellStatus, onReconnect: () -> Unit, openSetup: () -> Unit) {
+private fun HelperDropNotice(status: BuiltinShellStatus, onReconnect: () -> Unit, openSetup: () -> Unit, onDismiss: () -> Unit) {
     val c = MikaTheme.colors
     val connecting = status == BuiltinShellStatus.Connecting
     val retry = status == BuiltinShellStatus.WirelessDebuggingOff ||
         (status as? BuiltinShellStatus.Failed)?.fix == com.wangzan101.mika.core.shell.BuiltinShellFix.Retry
+    val title = stringResource(R.string.helper_drop_title)
     val body = stringResource(
         when {
             connecting -> R.string.helper_drop_reconnecting
@@ -2254,30 +2380,33 @@ private fun HelperDropBanner(status: BuiltinShellStatus, onReconnect: () -> Unit
             else -> R.string.helper_drop_needs_setup
         },
     )
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = MikaSpace.S16, vertical = MikaSpace.S4)
-            .cardSurface(c, MikaShapes.Card).padding(start = MikaSpace.S16, end = MikaSpace.S8, top = MikaSpace.S8, bottom = MikaSpace.S8)
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-            .testTag("helper-drop-banner"),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MikaSpace.S12),
-    ) {
-        Box(Modifier.size(MikaSpace.S8).background(c.warnSolid, CircleShape))
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.helper_drop_title), style = MikaType.LabelStrong, color = c.ink)
-            Text(body, style = MikaType.Hint, color = c.ink2)
-        }
-        if (connecting) {
-            Spinner(Modifier.padding(MikaSpace.S12).size(MikaSize.SmallIcon), spinning = !MikaTheme.reduceMotion, track = c.accentSoft, head = c.accent)
-        } else {
-            val label = stringResource(when {
-                status == BuiltinShellStatus.WirelessDebuggingOff -> R.string.helper_turn_on
-                retry -> R.string.helper_reconnect
-                else -> R.string.helper_fix
-            })
-            MikaButton(label, if (retry) onReconnect else openSetup, Modifier.testTag("helper-reconnect"), size = ButtonSize.Small)
+    Box(Modifier.fillMaxWidth().padding(horizontal = MikaSpace.S16, vertical = MikaSpace.S4), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier.floatShadow(c, MikaShapes.Pill).cardSurface(c, MikaShapes.Pill).clip(MikaShapes.Pill)
+                .clickable(onClick = onDismiss)
+                .padding(start = MikaSpace.S16, end = MikaSpace.S4, top = MikaSpace.S4, bottom = MikaSpace.S4)
+                .semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "$title. $body" }
+                .testTag("helper-drop-notice"),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MikaSpace.S8),
+        ) {
+            Box(Modifier.size(MikaSpace.S8).background(c.warnSolid, CircleShape))
+            Text(title, Modifier.weight(1f, fill = false), style = MikaType.LabelStrong, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (connecting) {
+                Spinner(Modifier.padding(MikaSpace.S8).size(MikaSize.SmallIcon), spinning = !MikaTheme.reduceMotion, track = c.accentSoft, head = c.accent)
+            } else {
+                val label = stringResource(when {
+                    status == BuiltinShellStatus.WirelessDebuggingOff -> R.string.helper_turn_on
+                    retry -> R.string.helper_reconnect
+                    else -> R.string.helper_fix
+                })
+                MikaButton(label, if (retry) onReconnect else ({ onDismiss(); openSetup() }), Modifier.testTag("helper-reconnect"), size = ButtonSize.Small)
+            }
         }
     }
 }
 
-/** How long the helper must stay down before the drop banner shows. */
+/** How long the helper must stay down before the drop notice shows. */
 private const val HELPER_DROP_GRACE_MS = 3_000L
+
+/** How long the drop notice stays before it leaves on its own. */
+private const val HELPER_NOTICE_MS = 6_000L
